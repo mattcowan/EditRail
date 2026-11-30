@@ -176,8 +176,7 @@ test.describe('EditRail with NVDA', () => {
     await page.locator(`${RAIL} [data-tool="pin:core/paragraph"]`).focus();
     await h.delay(200);
     if (log.pressedAfterEscape !== 'true') { await page.keyboard.press('Enter'); await h.delay(300); }
-    const canvas = page.frameLocator('iframe[name="editor-canvas"]');
-    await canvas.locator('body').click({ position: { x: 300, y: 500 } });
+    await h.clickBelowContent(page);
     await h.delay(1200);
     log.blocksAfterInsert = await page.evaluate(() => wp.data.select('core/block-editor').getBlocks().map((b) => b.name));
     log.focusAfterInsert = await reportFocus(nvda);
