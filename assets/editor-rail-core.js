@@ -576,12 +576,13 @@
       // preferences persistence layer, and nothing consumes `position`
       // before mount anyway.
       position: { dock: DEFAULT_DOCK, x: 24, y: 24 },
-      // An extra toolbar's floating offsets as STORED in its record.
-      // `position` holds the painted offsets, which applyFloatPosition()
-      // clamps into the window; only a move of this toolbar
-      // (savePosition) or a stored change (syncToolbars) changes these,
-      // so a save for a different toolbar never stores a clamp. The first
-      // toolbar does not use them: only its own moves write its key.
+      // The floating offsets as STORED: in POSITION_KEY for the first
+      // toolbar, in its record for an extra one. `position` holds the
+      // painted offsets, which applyFloatPosition() clamps into the
+      // window. Only a move of this toolbar (savePosition with `moved`)
+      // or a stored change (boot, syncToolbars) changes these, so neither
+      // a dock change nor a save for a different toolbar stores a clamp
+      // (#141).
       stored: { x: 24, y: 24 },
       // Every React root created for a pinned-block icon, so the previous
       // generation can be unmounted. A discarded root keeps its fiber tree
@@ -619,17 +620,23 @@
   var TOOLBAR_NAME_MAX = 40;
 
   /**
-   * Persist a toolbar's dock and floating offsets.
+   * Persist a toolbar's dock and its STORED floating offsets. The painted
+   * offsets can hold applyFloatPosition()'s clamp for a narrow window, so
+   * a dock change alone writes the stored ones (#141). Only a move of the
+   * toolbar makes its painted offsets the stored ones.
    *
-   * @param {Object} tb The toolbar.
+   * @param {Object}  tb    The toolbar.
+   * @param {boolean} moved True when the toolbar was moved to new offsets
+   *                        (a grip drag's release), not only to a new dock.
    * @return {void}
    */
-  function savePosition(tb) {
-    if (tb === mainToolbar) {
-      writeKey(POSITION_KEY, JSON.stringify(tb.position));
-    } else {
-      // This toolbar moved: its painted offsets become its stored ones.
+  function savePosition(tb, moved) {
+    if (moved) {
       tb.stored = { x: tb.position.x, y: tb.position.y };
+    }
+    if (tb === mainToolbar) {
+      writeKey(POSITION_KEY, JSON.stringify({ dock: tb.position.dock, x: tb.stored.x, y: tb.stored.y }));
+    } else {
       saveToolbars();
     }
   }
@@ -1164,9 +1171,11 @@
     tb.name = defaultToolbarName(T.toolbars.slice(1).map(function (other) {
       return other.name;
     }));
+    // From the first toolbar's STORED offsets: its painted ones can hold
+    // a narrow window's clamp (#141).
     tb.position.dock = mainToolbar.position.dock;
-    tb.position.x = mainToolbar.position.x + 24 * T.toolbars.length;
-    tb.position.y = mainToolbar.position.y + 24 * T.toolbars.length;
+    tb.position.x = mainToolbar.stored.x + 24 * T.toolbars.length;
+    tb.position.y = mainToolbar.stored.y + 24 * T.toolbars.length;
     tb.stored = { x: tb.position.x, y: tb.position.y };
     // A new toolbar starts with the first toolbar's colors, as its own
     // copy (#96): a later change to the first toolbar does not change it.

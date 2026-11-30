@@ -266,6 +266,11 @@
    *                      settings dialog open across the move, {save: false}
    *                      to move the toolbar without a write to the stored
    *                      position (a grip drag saves only on release, #129).
+   *                      A save with {x, y} makes the painted offsets the
+   *                      stored ones. A float with no {x, y} paints from
+   *                      the stored offsets, and a save without them keeps
+   *                      the stored ones, so a narrow window's clamp is
+   *                      not written (#141).
    * @return {boolean} Whether the dock was applied.
    */
   function setDock(tb, dock, opts) {
@@ -289,16 +294,19 @@
       return false;
     }
 
+    var hasOffsets = typeof options.x === 'number' || typeof options.y === 'number';
     if (dock === 'float') {
+      if (!hasOffsets) {
+        // The painted offsets can hold a clamp from a narrower window.
+        position.x = tb.stored.x;
+        position.y = tb.stored.y;
+      }
       if (typeof options.x === 'number') {
         position.x = options.x;
       }
       if (typeof options.y === 'number') {
         position.y = options.y;
       }
-    }
-    if (options.save !== false) {
-      savePosition(tb);
     }
 
     closeFlyout(false);
@@ -316,6 +324,14 @@
       existing.remove();
     }
     mount(tb);
+    // Save AFTER the new region is up. An extra toolbar's save changes the
+    // stored toolbars, and the store runs syncToolbars() at once, which
+    // paints every floating toolbar. Before the rebuild, that paint
+    // measured the old, docked region (full height) and clamped the new
+    // offsets to the top (#141).
+    if (options.save !== false) {
+      savePosition(tb, hasOffsets);
+    }
 
     if (reopen && tb === mainToolbar) {
       var wrapper = document.getElementById(tb.regionId);
@@ -453,8 +469,8 @@
     el.style.height = box.height + 'px';
   }
 
-  // The toolbar drag in flight: {toolbar, startDock, startX, startY,
-  // grabX, grabY, candidate, torn}, or null. One for the page, not one
+  // The toolbar drag in flight: {toolbar, startDock, grabX, grabY,
+  // candidate, torn, moved}, or null. One for the page, not one
   // for each toolbar (see newToolbar): there is one pointer, so one drag,
   // and its three document listeners are single functions that read this
   // one record. The record names the toolbar that is moving.
@@ -487,8 +503,6 @@
     T.drag = {
       toolbar: tb,
       startDock: position.dock,
-      startX: position.x,
-      startY: position.y,
       grabX: e.clientX - rect.left,
       grabY: e.clientY - rect.top,
       candidate: position.dock,
@@ -593,9 +607,9 @@
 
   /**
    * Escape abandons a drag and puts the rail back where it started. It
-   * saves nothing (#129). The start values are the PAINTED offsets, which
-   * applyFloatPosition() clamps into a narrow window. A save here would
-   * write that clamp over the place the author chose.
+   * saves nothing (#129). The offsets come from the STORED ones, not from
+   * the painted ones at the drag's start: those can hold a narrow window's
+   * clamp, and a wider window later would keep it (#141).
    *
    * The offsets go back first, for every start dock: setDock() applies
    * {x, y} only for a float, and a drag that started docked has written
@@ -610,12 +624,10 @@
     e.stopPropagation();
     var tb = T.drag.toolbar;
     var startDock = T.drag.startDock;
-    var startX = T.drag.startX;
-    var startY = T.drag.startY;
     finishDrag();
-    tb.position.x = startX;
-    tb.position.y = startY;
-    setDock(tb, startDock, { x: startX, y: startY, save: false });
+    tb.position.x = tb.stored.x;
+    tb.position.y = tb.stored.y;
+    setDock(tb, startDock, { x: tb.stored.x, y: tb.stored.y, save: false });
   }
 
   // Keep a floating rail inside the editor when the window resizes, and
@@ -629,6 +641,13 @@
     }
     T.toolbars.forEach(function (tb) {
       if (tb.position.dock === 'float') {
+        // Clamp the STORED offsets, not the painted ones: a wider window
+        // then gives back the place the author chose (#141). A drag owns
+        // the painted offsets until it ends.
+        if (!(T.drag && T.drag.toolbar === tb)) {
+          tb.position.x = tb.stored.x;
+          tb.position.y = tb.stored.y;
+        }
         applyFloatPosition(tb);
       }
     });

@@ -86,6 +86,8 @@ The plugin folder is now editrail. After a zip upgrade, delete the old toolrail 
 * Section overview: Ctrl+Enter (Cmd+Enter on a Mac) adds the focused outline to the selection or removes it, the same as Ctrl+Space. Use it when the operating system uses Ctrl+Space for a different task.
 * Each extra toolbar can have its own colors. In Toolbar settings, choose the toolbar under "Toolbar", then choose its Appearance. A toolbar with no colors of its own uses the colors of the main toolbar.
 * "Add to toolbar" shows a "Toolbar" list when more than one toolbar is shown. Choose the toolbar that gets the pin. The message tells you which toolbar got it.
+* When you dock a floating toolbar to an edge in a narrow window, the toolbar keeps the place you saved. Before, it saved the narrow-window place, and "Float" in a wide window then used that place. A wide window now also gives back the saved place without a reload.
+* When you move an extra toolbar from an edge to "Float", it floats at its saved place. Before, it could float at the top of the editor until you reloaded the page.
 
 = 1.0.5 =
 * Optional, off by default: make the editor's settings sidebar wider. Turn on "Let me make the settings sidebar wider" in Toolbar settings. Then type a width there, use the Narrower and Wider buttons, drag the sidebar's inner edge, or Tab to the edge and use the Left and Right arrow keys. Screen readers announce the width. A double-click on the edge, or "Reset to default width" in Toolbar settings, returns it to 280 pixels. The width is saved to your user account, and the canvas and the toolbar take the space that is left.
