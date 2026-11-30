@@ -12,6 +12,7 @@ const {
   AUTH,
   openNewPost,
   canvas,
+  waitForCanvas,
   blockNames,
   seedOverviewBlocks,
 } = require('./helpers');
@@ -92,6 +93,9 @@ test.describe('section overview (R6)', () => {
       );
     });
     await expect.poll(async () => (await blockNames(page)).length).toBe(4);
+    // The overview measures the canvas, and this test reads its document
+    // (#142).
+    await waitForCanvas(page);
 
     const tool = page.locator('#toolrail-rail [data-tool="overview"]');
     await tool.click();
@@ -1037,6 +1041,9 @@ test.describe('section overview (R6)', () => {
   test('keyboard-only: Enter drills into a section, arrows reorder inside it, "Up one level" climbs, Escape closes', async ({ page }) => {
     await openNewPost(page);
     await seedOverviewBlocks(page);
+    // The overview measures the canvas, and this test reads its document
+    // (#142).
+    await waitForCanvas(page);
     await page.locator('#toolrail-rail [data-tool="overview"]').click();
 
     const topIds = await page.evaluate(() =>
@@ -1267,6 +1274,8 @@ test.describe('section overview (R6)', () => {
         )
       );
     });
+    // The first read of the canvas document in this test (#142).
+    await waitForCanvas(page);
     await expect.poll(async () => page.evaluate(() => {
       const html = document.querySelector('iframe[name="editor-canvas"]').contentDocument.documentElement;
       return html.scrollHeight > html.clientHeight;
@@ -1329,6 +1338,9 @@ test.describe('section overview (R6)', () => {
       );
     });
     await expect.poll(async () => (await blockNames(page)).length).toBe(40);
+    // The overview measures the canvas, and landingOffset() reads its
+    // document (#142).
+    await waitForCanvas(page);
 
     await page.locator('#toolrail-rail [data-tool="overview"]').click();
     await expect(page.locator('#toolrail-overview')).toBeVisible();
@@ -1384,6 +1396,9 @@ test.describe('section overview (R6)', () => {
       ]);
     });
     await expect.poll(async () => (await blockNames(page)).length).toBe(31);
+    // The overview measures the canvas, and landingOffset() reads its
+    // document (#142).
+    await waitForCanvas(page);
 
     await page.locator('#toolrail-rail [data-tool="overview"]').click();
     const groupId = (await page.evaluate(() =>
@@ -1425,6 +1440,8 @@ test.describe('section overview (R6)', () => {
       );
     });
     await expect.poll(async () => (await blockNames(page)).length).toBe(24);
+    // The scroll below needs the canvas laid out with the 24 blocks (#142).
+    await waitForCanvas(page);
     const scrolled = await page.evaluate(() => {
       const win = document.querySelector('iframe[name="editor-canvas"]').contentWindow;
       win.scrollTo(0, 300);
@@ -1621,6 +1638,9 @@ test.describe('section overview (R6)', () => {
       );
     });
     await expect.poll(async () => (await blockNames(page)).length).toBe(40);
+    // The overview measures the canvas, and this test reads its document
+    // (#142).
+    await waitForCanvas(page);
     await page.locator('#toolrail-rail [data-tool="overview"]').click();
     await expect(page.locator('#toolrail-overview .toolrail-ov-box').first()).toBeVisible();
 
@@ -1698,6 +1718,9 @@ test.describe('section overview (R6)', () => {
       ]);
     });
     await expect.poll(async () => (await blockNames(page)).length).toBe(3);
+    // The overview measures the canvas, and this test reads its document
+    // (#142).
+    await waitForCanvas(page);
     await page.locator('#toolrail-rail [data-tool="overview"]').click();
 
     const groupId = (await page.evaluate(() =>
@@ -1755,6 +1778,9 @@ test.describe('section overview (R6)', () => {
       );
     });
     await expect.poll(async () => (await blockNames(page)).length).toBe(6);
+    // The overview measures the canvas, and this test reads its document
+    // (#142).
+    await waitForCanvas(page);
     await page.locator('#toolrail-rail [data-tool="overview"]').click();
     await expect(page.locator('#toolrail-overview .toolrail-ov-box').first()).toBeVisible();
 
@@ -2081,6 +2107,9 @@ test.describe('overview follows late canvas changes (#64)', () => {
     });
     await expect.poll(async () => (await blockNames(page)).length).toBe(3);
     const ids = await page.evaluate(() => window.wp.data.select('core/block-editor').getBlockOrder(''));
+    // The timed passes below must start on a canvas that is already
+    // there, and this test reads its document (#142).
+    await waitForCanvas(page);
 
     await page.locator('#toolrail-rail [data-tool="overview"]').click();
     await expect(page.locator('#toolrail-overview')).toBeVisible();
@@ -2177,6 +2206,9 @@ test.describe('overview follows late canvas changes (#64)', () => {
       );
     });
     await expect.poll(async () => (await blockNames(page)).length).toBe(12);
+    // The timed passes below must start on a canvas that is already
+    // there, and this test reads its document (#142).
+    await waitForCanvas(page);
 
     await page.locator('#toolrail-rail [data-tool="overview"]').click();
     await expect(page.locator('#toolrail-overview')).toBeVisible();
@@ -2254,6 +2286,9 @@ test.describe('overview follows late canvas changes (#64)', () => {
     });
     await expect.poll(async () => (await blockNames(page)).length).toBe(3);
     const ids = await page.evaluate(() => window.wp.data.select('core/block-editor').getBlockOrder(''));
+    // The timed passes below must start on a canvas that is already
+    // there, and this test reads its document (#142).
+    await waitForCanvas(page);
 
     await page.locator('#toolrail-rail [data-tool="overview"]').click();
     await expect(page.locator('#toolrail-overview')).toBeVisible();
@@ -2297,6 +2332,9 @@ test.describe('overview follows late canvas changes (#64)', () => {
     });
     await expect.poll(async () => (await blockNames(page)).length).toBe(3);
     const ids = await page.evaluate(() => window.wp.data.select('core/block-editor').getBlockOrder(''));
+    // The image goes into the last block on the canvas, which can load
+    // after openNewPost (#121, #142).
+    await waitForCanvas(page);
     // An image already in the last block, with nothing loaded yet: it
     // takes no space. Added BEFORE the overview opens, so this childList
     // change is old news by the time the overview watches the canvas.
@@ -2483,6 +2521,9 @@ test.describe('overview drag stress (grids, columns, notices)', () => {
       );
     });
     await expect.poll(async () => (await blockNames(page)).length).toBe(4);
+    // The overview measures the canvas, and this test reads its document
+    // (#142).
+    await waitForCanvas(page);
 
     // The same shape as the "There is an autosave" warning: a
     // dismissible notice rendered inside the content region, ABOVE the

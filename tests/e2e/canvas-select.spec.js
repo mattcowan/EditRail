@@ -9,7 +9,7 @@
  *
  * Runs on post-new.php and NEVER saves a post; helpers.js has the rule.
  */
-const { test, expect, AUTH, openNewPost, canvas, openSettingsSidebar, liveText } = require('./helpers');
+const { test, expect, AUTH, openNewPost, canvas, waitForCanvas, openSettingsSidebar, liveText } = require('./helpers');
 
 test.use({ storageState: AUTH });
 
@@ -23,8 +23,8 @@ const ATTR = 'data-toolrail-selected';
  */
 async function seedCanvas(page) {
   // openNewPost waits for the rail, which can be up before the canvas
-  // iframe has rendered its block list (seen once in Firefox).
-  await expect(canvas(page).locator('.is-root-container')).toBeVisible({ timeout: 20000 });
+  // iframe has rendered its block list (seen once in Firefox, #142).
+  await waitForCanvas(page);
   // The boxes and the pointer park below assume the settings sidebar is
   // open, which is WordPress's default. An account where a narrow window
   // closed it (core saves that) would move the canvas. The helper also
@@ -411,6 +411,9 @@ test.describe('canvas selection (#14): the rectangle', () => {
 
     await page.locator('#toolrail-rail [data-tool="pin:core/heading"]').click();
     await expect(page.locator('#toolrail-rail [data-tool="pin:core/heading"]')).toHaveAttribute('aria-pressed', 'true');
+    // An unbound canvas shows no rectangle either, so the check below
+    // means something only on a bound canvas (PR #148 review).
+    await waitForCanvas(page, { armed: true });
     await drag(page, { x, y: alpha.top - 4 }, { x: alpha.left + 200, y: gamma.top + 10 }, { hold: true });
     await expect(page.locator('#toolrail-canvas-marquee')).toHaveCount(0);
     expect(await outlined(page)).toEqual([]);
@@ -1271,7 +1274,8 @@ test.describe('canvas selection (#14): the kept set follows the document and the
     await page.evaluate(() => window.wp.data.dispatch('core/editor').switchEditorMode('text'));
     await expect(bar(page)).toBeHidden();
     await page.evaluate(() => window.wp.data.dispatch('core/editor').switchEditorMode('visual'));
-    await expect(canvas(page).locator('.is-root-container')).toBeVisible();
+    // The visual editor comes back with a new canvas iframe (#142).
+    await waitForCanvas(page);
     await expect.poll(() => outlined(page)).toEqual([]);
     await expect(bar(page)).toBeHidden();
     await expect(page.locator('#toolrail-rail')).toBeVisible();

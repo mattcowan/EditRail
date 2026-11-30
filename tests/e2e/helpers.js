@@ -527,6 +527,61 @@ function canvas(page) {
 }
 
 /**
+ * Wait until the canvas document shows the block list (#142). Call it in
+ * a test before the first read of the canvas document, after any store
+ * seed that the read needs to see.
+ *
+ * openNewPost() waits for the rail only, and the canvas iframe can load
+ * later (#121). So a test that reads the canvas right after openNewPost()
+ * can find no document, an empty body, or a seeded block that is not on
+ * the canvas yet. This waits until the root block list is there and holds
+ * every top-level block of the store. openNewPost() does not call it: a
+ * test that does not use the canvas does not wait for it.
+ *
+ * It polls the same expression the tests read, the FIRST
+ * `iframe[name="editor-canvas"]` and its contentDocument, not a frame
+ * locator. A frame locator is strict and fails while two canvas iframes
+ * exist, and it can pass on a different document than the one a later
+ * page.evaluate() reads. A missing iframe or document is a "not yet", not
+ * an error: an exception in an expect.poll callback ends the poll at once.
+ *
+ * `{ armed: true }` also waits until the rail has bound its handlers to
+ * this document. Use it after a tool is armed, before a test dispatches
+ * events on the canvas body itself. The editor can replace the iframe's
+ * document after load. The rail binds the new document only from its
+ * mount observer (bindCanvas, assets/editor-rail-tools.js). markCanvasArmed()
+ * puts the `toolrail-armed` class on the BOUND document, so the class on
+ * the current document shows that a dispatch on its body reaches the rail.
+ * A block list alone does not show that.
+ *
+ * @param {import('@playwright/test').Page} page   A page on the editor.
+ * @param {{armed?: boolean}}                [opts] `{ armed: true }` when a tool is armed.
+ * @return {Promise<void>}
+ */
+async function waitForCanvas(page, opts) {
+  const armed = !!(opts && opts.armed);
+  await expect.poll(() => page.evaluate((needArmed) => {
+    const frame = document.querySelector('iframe[name="editor-canvas"]');
+    const doc = frame && frame.contentDocument;
+    if (!doc || !doc.documentElement) {
+      return 'no canvas document';
+    }
+    if (!doc.querySelector('.is-root-container')) {
+      return 'no block list in the canvas';
+    }
+    const ids = window.wp.data.select('core/block-editor').getBlockOrder('');
+    const missing = ids.filter((id) => !doc.querySelector('[data-block="' + id + '"]')).length;
+    if (missing) {
+      return missing + ' of ' + ids.length + ' top-level blocks not in the canvas';
+    }
+    if (needArmed && !doc.documentElement.classList.contains('toolrail-armed')) {
+      return 'the rail has not bound its handlers to the canvas document';
+    }
+    return 'ready';
+  }, armed), { message: 'the canvas document is not ready (#142)', timeout: 20000 }).toBe('ready');
+}
+
+/**
  * Open core's settings sidebar when it is closed, and wait until it shows
  * at its full width. A closed sidebar opens on the Post tab. An open
  * sidebar stays on the tab it shows. WordPress keeps the open state in the
@@ -702,6 +757,7 @@ module.exports = {
   AUTH,
   openNewPost,
   canvas,
+  waitForCanvas,
   openSettingsSidebar,
   clickBelowContent,
   waitForPatternCatalog,
