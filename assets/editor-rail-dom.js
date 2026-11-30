@@ -267,7 +267,7 @@
    *                      to move the toolbar without a write to the stored
    *                      position (a grip drag saves only on release, #129).
    *                      A save with {x, y} makes the painted offsets the
-   *                      stored ones. A float with no {x, y} paints from
+   *                      stored ones. A float takes a missing x or y from
    *                      the stored offsets, and a save without them keeps
    *                      the stored ones, so a narrow window's clamp is
    *                      not written (#141).
@@ -296,11 +296,11 @@
 
     var hasOffsets = typeof options.x === 'number' || typeof options.y === 'number';
     if (dock === 'float') {
-      if (!hasOffsets) {
-        // The painted offsets can hold a clamp from a narrower window.
-        position.x = tb.stored.x;
-        position.y = tb.stored.y;
-      }
+      // Start from the stored offsets, then take what the caller gave. The
+      // painted offsets can hold a clamp from a narrower window, also when
+      // the caller gives only x or only y.
+      position.x = tb.stored.x;
+      position.y = tb.stored.y;
       if (typeof options.x === 'number') {
         position.x = options.x;
       }
