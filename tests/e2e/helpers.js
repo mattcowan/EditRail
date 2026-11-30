@@ -537,9 +537,9 @@ function canvas(page) {
  *
  * `{ armed: true }` also waits until the rail has bound its handlers to
  * this document. Use it after a tool is armed, before a test dispatches
- * events on the canvas body itself. The editor replaces the iframe's
- * document after load, and the rail binds the new one only from its mount
- * observer (bindCanvas, assets/editor-rail-tools.js). markCanvasArmed()
+ * events on the canvas body itself. The editor can replace the iframe's
+ * document after load. The rail binds the new document only from its
+ * mount observer (bindCanvas, assets/editor-rail-tools.js). markCanvasArmed()
  * puts the `toolrail-armed` class on the BOUND document, so the class on
  * the current document shows that a dispatch on its body reaches the rail.
  * A block list alone does not show that.

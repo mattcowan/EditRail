@@ -411,6 +411,9 @@ test.describe('canvas selection (#14): the rectangle', () => {
 
     await page.locator('#toolrail-rail [data-tool="pin:core/heading"]').click();
     await expect(page.locator('#toolrail-rail [data-tool="pin:core/heading"]')).toHaveAttribute('aria-pressed', 'true');
+    // An unbound canvas shows no rectangle either, so the check below
+    // means something only on a bound canvas (PR #148 review).
+    await waitForCanvas(page, { armed: true });
     await drag(page, { x, y: alpha.top - 4 }, { x: alpha.left + 200, y: gamma.top + 10 }, { hold: true });
     await expect(page.locator('#toolrail-canvas-marquee')).toHaveCount(0);
     expect(await outlined(page)).toEqual([]);
