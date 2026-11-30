@@ -60,7 +60,8 @@ function compactName(text) {
  * as NVDA reads its title: the title holds the site name, read from the
  * site at run time, and ends with TEST_BROWSER_NAME. Another application
  * whose title says "WordPress" (a chat window, for example) does not pass
- * (#143).
+ * (#143). The page must be the editor (openNewPost()), because the site
+ * name comes from wp.apiFetch.
  *
  * @return {Promise<{test: function(string): boolean, wanted: string}>}
  */
