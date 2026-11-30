@@ -42,17 +42,62 @@ async function openNewPost(page) {
 }
 
 /**
+ * The name Playwright's Firefox build puts at the end of its window titles.
+ */
+const TEST_BROWSER_NAME = 'Nightly';
+
+/**
+ * Letters and digits only, in lower case. NVDA can read a name in camel
+ * case as two words ("EditRail" as "Edit Rail", "WordPress" as "Word
+ * Press"), so window titles are compared in this form (#143).
+ */
+function compactName(text) {
+  return String(text || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+}
+
+/**
+ * The check for the window of the test browser that shows the test site,
+ * as NVDA reads its title: the title holds the site name, read from the
+ * site at run time, and ends with TEST_BROWSER_NAME. Another application
+ * whose title says "WordPress" (a chat window, for example) does not pass
+ * (#143). The page must be the editor (openNewPost()), because the site
+ * name comes from wp.apiFetch.
+ *
+ * @return {Promise<{test: function(string): boolean, wanted: string}>}
+ */
+async function testWindowCheck(page) {
+  const siteName = await page.evaluate(async () => {
+    const root = await window.wp.apiFetch({ path: '/?_fields=name' });
+    return (root && root.name) || '';
+  });
+  const site = compactName(siteName);
+  const browser = compactName(TEST_BROWSER_NAME);
+  if (!site) {
+    // An empty name would match every window.
+    throw new Error(`The test site has no name that NVDA can read (got ${JSON.stringify(siteName)}), so the browser window cannot be identified. Set a site title.`);
+  }
+  return {
+    test: (title) => {
+      const compact = compactName(title);
+      return compact.endsWith(browser) && compact.includes(site);
+    },
+    wanted: `"${siteName}" in a title that ends with "${TEST_BROWSER_NAME}"`,
+  };
+}
+
+/**
  * Bring the Firefox window to the front so NVDA's keystrokes land in it.
  *
  * Guidepup's own navigateToWebContent() does this too, but it also clicks
  * the page body (which has hung in headed Firefox) and presses Ctrl+Home.
  * This version only checks the window title through NVDA and Alt+Esc-cycles
- * applications until the browser reports the editor title.
+ * applications until NVDA reads the title of the test browser's window
+ * (testWindowCheck()).
  */
 async function focusBrowser(page, nvda) {
+  const wanted = await testWindowCheck(page);
   await page.bringToFront();
   await delay(300);
-  const wanted = /Add Post|Edit Post|Word ?Press/i;
   const seen = [];
   let focused = false;
   for (let i = 0; i < 8; i++) {
@@ -69,7 +114,7 @@ async function focusBrowser(page, nvda) {
   if (!focused) {
     // Never carry on: every later keystroke would land in whatever
     // application is in the foreground instead of the browser.
-    throw new Error(`Could not bring Firefox to the front for NVDA. Titles seen: ${JSON.stringify(seen)}`);
+    throw new Error(`Could not bring Firefox to the front for NVDA. Wanted ${wanted.wanted}. Titles seen: ${JSON.stringify(seen)}`);
   }
   await nvda.clearSpokenPhraseLog();
   return seen;
@@ -119,6 +164,29 @@ async function saveSpeechLog(nvda, name, extra) {
     JSON.stringify({ name, recordedAt: new Date().toISOString(), phrases: log, ...(extra || {}) }, null, 2)
   );
   return log;
+}
+
+/**
+ * Click the canvas in the empty space below the title and the blocks,
+ * measured at run time, the same as clickBelowContent() in
+ * tests/e2e/helpers.js. A fixed point (y = 500) was off the content on a
+ * new site with a short theme: it landed on <html>, and Playwright did not
+ * click (#146).
+ */
+async function clickBelowContent(page) {
+  const body = page.frameLocator('iframe[name="editor-canvas"]').locator('body');
+  const y = await body.evaluate((el) => {
+    let bottom = 0;
+    el.querySelectorAll('.editor-post-title, .editor-post-title__input, .is-root-container > [data-block]')
+      .forEach((node) => {
+        bottom = Math.max(bottom, node.getBoundingClientRect().bottom);
+      });
+    // Body-relative, and inside the iframe's viewport, so no scroll moves
+    // the measured edges before the click.
+    const inBody = bottom - el.getBoundingClientRect().top + 80;
+    return Math.min(inBody, el.ownerDocument.documentElement.clientHeight - 20);
+  });
+  await body.click({ position: { x: 300, y: Math.round(y) } });
 }
 
 /** Describe document.activeElement (tag, className, id, aria-label, data-tool, text). */
@@ -201,7 +269,9 @@ module.exports = {
   focusInside,
   delay,
   openNewPost,
+  testWindowCheck,
   focusBrowser,
+  clickBelowContent,
   ensureFocusMode,
   describeFocus,
   describeCanvasFocus,
