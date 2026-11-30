@@ -5,7 +5,7 @@
  *
  * Runs on post-new.php and NEVER saves a post; helpers.js has the rule.
  */
-const { test, expect, AUTH, openNewPost, blockNames, politeText } = require('./helpers');
+const { test, expect, AUTH, openNewPost, waitForCanvas, blockNames, politeText } = require('./helpers');
 
 test.use({ storageState: AUTH });
 
@@ -60,6 +60,9 @@ test.describe('keyboard insertion (#37)', () => {
   test('with no block selected, the keyboard insert goes to the end of the post', async ({ page }) => {
     await openNewPost(page);
     await seedTwoParagraphsSelectFirst(page);
+    // The read below needs the canvas document, which can load after
+    // openNewPost (#121), with the two paragraphs in it (#142).
+    await waitForCanvas(page);
     // Take the caret out of the paragraph, not only the block selection.
     // Selecting the block put the caret in it; WebKit reports that caret
     // in a late selectionchange, and core turns a caret in a block back
