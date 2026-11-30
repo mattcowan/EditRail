@@ -300,6 +300,41 @@ test.describe('multiple toolbars (#95)', () => {
     expect(await page.evaluate(() => window.toolrail.getPosition('t1'))).toEqual({ dock: 'float', x: 900, y: 200 });
   });
 
+  test('a dock change in a narrow window keeps an extra toolbar\'s stored float position (#141)', async ({ page }) => {
+    const wide = { width: 1600, height: 900 };
+    const narrow = { width: 900, height: wide.height };
+    await page.setViewportSize(wide);
+    await openNewPost(page);
+    await seedByDispatch(page, [record('t1', 'Animation', { dock: 'float', x: 900, y: 200 })]);
+    await expect(page.locator('#toolrail-region-t1')).toHaveAttribute('data-dock', 'float');
+    const savedAt = (dock) => (v) => {
+      try {
+        const rec = JSON.parse(v).toolbars[0];
+        return rec.id === 't1' && rec.dock === dock && rec.x === 900 && rec.y === 200;
+      } catch (e) {
+        return false;
+      }
+    };
+    await waitForSavedPref(page, 'toolrail-toolbars', savedAt('float'));
+
+    // A wide window after a narrow one gives back the stored place,
+    // without a reload.
+    await page.setViewportSize(narrow);
+    await expect.poll(() => page.evaluate(() => window.toolrail.getPosition('t1').x)).toBeLessThan(900);
+    await page.setViewportSize(wide);
+    await expect.poll(() => page.evaluate(() => window.toolrail.getPosition('t1'))).toEqual({ dock: 'float', x: 900, y: 200 });
+
+    // A dock change in a narrow window saves the stored offsets, not the
+    // clamp, and a later Float in a wide window uses them.
+    await page.setViewportSize(narrow);
+    await expect.poll(() => page.evaluate(() => window.toolrail.getPosition('t1').x)).toBeLessThan(900);
+    expect(await page.evaluate(() => window.toolrail.setDock('left', 't1'))).toBe(true);
+    await waitForSavedPref(page, 'toolrail-toolbars', savedAt('left'));
+    await page.setViewportSize(wide);
+    expect(await page.evaluate(() => window.toolrail.setDock('float', 't1'))).toBe(true);
+    expect(await page.evaluate(() => window.toolrail.getPosition('t1'))).toEqual({ dock: 'float', x: 900, y: 200 });
+  });
+
   test('only one tool is armed across all toolbars', async ({ page }) => {
     await openNewPost(page);
     await seedByDispatch(page, [record('t1', 'Animation', { slots: ['core/heading'] })]);

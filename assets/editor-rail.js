@@ -710,6 +710,7 @@
         mainToolbar.position.dock = restored.dock;
         mainToolbar.position.x = restored.x;
         mainToolbar.position.y = restored.y;
+        mainToolbar.stored = { x: restored.x, y: restored.y };
         var existingRegion = document.getElementById(mainToolbar.regionId);
         if (existingRegion) {
           existingRegion.remove();
@@ -750,6 +751,7 @@
     // migration against the lifted state.
     migrateLocalToPrefs();
     mainToolbar.position = loadPosition();
+    mainToolbar.stored = { x: mainToolbar.position.x, y: mainToolbar.position.y };
     migrateSlots();
     // The extra toolbars (#95). With none stored this changes nothing and
     // builds nothing; start() mounts whatever it read.
