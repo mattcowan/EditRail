@@ -533,7 +533,8 @@ function canvas(page) {
  * account (`isComplementaryAreaVisible` in the `core` preferences), so a
  * test that measures the sidebar or the canvas width cannot trust the
  * state that an earlier test left (#130). A new account has the sidebar
- * open, so this changes nothing on CI's fresh accounts.
+ * open, so this changes nothing on CI's fresh accounts. openNewPost()
+ * calls it for every test (#144).
  *
  * Needs WordPress 6.6 or later: it reads and enables the `core` scope only.
  * WordPress 6.5 used `core/edit-post` (see sidebarStoreOpen() in
