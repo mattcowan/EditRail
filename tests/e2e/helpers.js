@@ -438,6 +438,12 @@ async function dropNewerCorePrefsCopy(page) {
  * On an account at BASELINE the boot saves nothing, so this costs one
  * page.evaluate() after the rail is up, which the test waits for anyway.
  *
+ * It ends with core's settings sidebar open (openSettingsSidebar()), the
+ * same as on a new account. WordPress keeps the open state in the account,
+ * so without this a test started with the state that the test before it
+ * left, and a test that measures the canvas got a different layout (#144).
+ * A test that needs the sidebar closed closes it itself.
+ *
  * @param {import('@playwright/test').Page} page A page of the test's context.
  * @param {{emptyAccount?: boolean}} [opts] Passed to resetRailPrefs():
  *   `{ emptyAccount: true }` starts from the empty account of a fresh
@@ -510,6 +516,10 @@ async function openNewPost(page, opts) {
     return sel.hasFinishedResolution('getBlockPatterns', [])
       && sel.hasFinishedResolution('getEntityRecords', ['postType', 'wp_block', { per_page: -1, context: 'edit' }]);
   }, null, { timeout: 4000 }).catch(() => {});
+
+  // Last, so that the test starts at the sidebar's full width (#144). On
+  // an account where the sidebar is open, this costs one check.
+  await openSettingsSidebar(page);
 }
 
 function canvas(page) {
@@ -523,7 +533,8 @@ function canvas(page) {
  * account (`isComplementaryAreaVisible` in the `core` preferences), so a
  * test that measures the sidebar or the canvas width cannot trust the
  * state that an earlier test left (#130). A new account has the sidebar
- * open, so this changes nothing on CI's fresh accounts.
+ * open, so this changes nothing on CI's fresh accounts. openNewPost()
+ * calls it for every test (#144).
  *
  * Needs WordPress 6.6 or later: it reads and enables the `core` scope only.
  * WordPress 6.5 used `core/edit-post` (see sidebarStoreOpen() in
