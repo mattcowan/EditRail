@@ -158,9 +158,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # @wordpress/env needs Node 22.13 or later from the release that
-      # moves it to simple-git 4 (#60). Keep all three jobs, and
-      # release.yml, on one version.
+      # @wordpress/env 12 (simple-git 4, #60) needs Node 22.13 or later.
+      # Keep all three jobs, and release.yml, on one version.
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
