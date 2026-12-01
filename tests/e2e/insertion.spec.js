@@ -63,6 +63,8 @@ test.describe('armed-tool insertion', () => {
     await openNewPost(page);
 
     await page.locator('#toolrail-rail [data-tool="pin:core/group"]').click();
+    // An Escape in a canvas document the rail has not bound reaches only core (#142).
+    await waitForCanvas(page, { armed: true });
     await canvas(page).locator('body').press('Escape');
     await expect(page.locator('#toolrail-rail [data-tool="select"]')).toHaveAttribute('aria-pressed', 'true');
   });
@@ -112,6 +114,8 @@ test.describe('regressions', () => {
     await expect.poll(async () => (await blockNames(page)).length).toBe(2);
 
     await page.locator('#toolrail-rail [data-tool="pin:core/heading"]').click();
+    // A click on a canvas document the rail has not bound reaches only core (#83).
+    await waitForCanvas(page, { armed: true });
     // Top half of BETA inserts before it. The stray sweep must not disturb
     // a click that landed on a real block.
     await canvas(page).locator('p:has-text("BETA")').click({ position: { x: 20, y: 3 } });
@@ -242,6 +246,9 @@ test.describe('core inserter while a tool is armed', () => {
       ]);
     });
     await expect.poll(async () => (await blockNames(page)).length).toBe(2);
+    // Both tests measure the gap between these two blocks on the canvas,
+    // which can load after openNewPost (#121, #145).
+    await waitForCanvas(page);
   }
 
   /** The midpoint of the gap between the first two root blocks, in
@@ -288,6 +295,8 @@ test.describe('core inserter while a tool is armed', () => {
     await expect(line).toBeVisible({ timeout: 5000 });
     await page.evaluate(() => window.wp.data.dispatch('core/block-editor').hideInsertionPoint());
 
+    // An Escape in a canvas document the rail has not bound reaches only core (#142).
+    await waitForCanvas(page, { armed: true });
     await canvas(page).locator('body').press('Escape');
     await expect(page.locator('body')).not.toHaveClass(/toolrail-hides-inserter/);
   });
@@ -304,6 +313,8 @@ test.describe('core inserter while a tool is armed', () => {
 
     await page.locator('#toolrail-rail [data-tool="pin:core/heading"]').click();
     await expect(page.locator('body')).not.toHaveClass(/toolrail-hides-inserter/);
+    // An Escape in a canvas document the rail has not bound reaches only core (#142).
+    await waitForCanvas(page, { armed: true });
     await canvas(page).locator('body').press('Escape');
 
     await page.locator('#toolrail-rail [data-tool="settings"]').click();
@@ -318,6 +329,8 @@ test.describe('core inserter while a tool is armed', () => {
     await seedTwoParagraphs(page);
 
     await page.locator('#toolrail-rail [data-tool="pin:core/heading"]').click();
+    // A click on a canvas document the rail has not bound reaches only core (#83).
+    await waitForCanvas(page, { armed: true });
     const gap = await gapBetweenFirstTwo(page);
 
     // Guard the guard: the point is on the block list and on neither
@@ -373,6 +386,9 @@ test.describe('armed insertion into containers (review 2026-09-02, findings 2 an
     await expect.poll(async () => await blockNames(page)).toEqual(['core/columns']);
 
     await page.locator('#toolrail-rail [data-tool="pin:core/heading"]').click();
+    // The read below needs the seeded columns on the canvas, and the armed
+    // click needs the rail bound to that document (#83, #145).
+    await waitForCanvas(page, { armed: true });
     // The gutter between the two columns: on the Columns block's own
     // list, on neither column.
     const gap = await canvas(page).locator('body').evaluate(() => {
@@ -406,6 +422,9 @@ test.describe('armed insertion into containers (review 2026-09-02, findings 2 an
     await expect.poll(async () => await blockNames(page)).toEqual(['core/group']);
 
     await page.locator('#toolrail-rail [data-tool="pin:core/heading"]').click();
+    // The read below needs the seeded Row on the canvas, and the armed
+    // click needs the rail bound to that document (#83, #145).
+    await waitForCanvas(page, { armed: true });
     const gap = await canvas(page).locator('body').evaluate(() => {
       const ps = document.querySelectorAll('[data-type="core/group"] [data-type="core/paragraph"]');
       const a = ps[0].getBoundingClientRect();
@@ -532,9 +551,13 @@ test.describe('QA 2026-09-11 follow-ups (1.0.2)', () => {
       }
       window.wp.data.dispatch('core/block-editor').resetBlocks(blocks);
     });
+    // The scroll and the scroll check below need the 12 blocks on the canvas (#145).
+    await waitForCanvas(page);
     await canvas(page).locator('body').evaluate((b) => b.ownerDocument.defaultView.scrollTo(0, 0));
 
     await page.locator('#toolrail-rail [data-tool="pin:core/heading"]').click();
+    // A click on a canvas document the rail has not bound reaches only core (#83).
+    await waitForCanvas(page, { armed: true });
     await canvas(page).locator('.editor-post-title__input, .editor-post-title').first().click({ position: { x: 20, y: 10 } });
 
     await expect.poll(() => blockNames(page)).toHaveLength(13);
@@ -554,6 +577,8 @@ test.describe('QA 2026-09-11 follow-ups (1.0.2)', () => {
       const group = canvas(page).locator('[data-type="core/group"]').first();
       await expect(group).toBeVisible();
       await page.locator('#toolrail-rail [data-tool="pin:core/paragraph"]').click();
+      // A click on a canvas document the rail has not bound reaches only core (#83).
+      await waitForCanvas(page, { armed: true });
       const box = await group.boundingBox();
       await group.click({ position: { x: 30, y: Math.round(box.height * frac) } });
       await expect.poll(() => page.evaluate(() => {
@@ -570,6 +595,8 @@ test.describe('QA 2026-09-11 follow-ups (1.0.2)', () => {
     const image = canvas(page).locator('[data-type="core/image"]').first();
     await expect(image).toBeVisible();
     await page.locator('#toolrail-rail [data-tool="pin:core/paragraph"]').click();
+    // A click on a canvas document the rail has not bound reaches only core (#83).
+    await waitForCanvas(page, { armed: true });
     await image.click({ position: { x: 30, y: 8 } });
     await expect.poll(() => blockNames(page)).toEqual(['core/paragraph', 'core/image']);
   });

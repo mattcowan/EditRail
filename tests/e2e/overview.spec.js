@@ -27,7 +27,11 @@ function overviewBoxButton(page, clientId, action) {
 
 /** Seed six flat paragraphs P-A..P-F for the multi-select specs
     (issue #21). lockSecond gives P-B a movement lock. Unsaved editor
-    state only — nothing is ever saved (the standing rule). */
+    state only — nothing is ever saved (the standing rule). It also waits
+    for the canvas: every caller opens the overview, which places its
+    boxes from the canvas, and the canvas can load after openNewPost
+    (#121, #145). seedOverviewBlocks() does not wait, because other specs
+    use it without the canvas. */
 async function seedOverviewParagraphs(page, lockSecond) {
   await page.evaluate((lockIt) => {
     const { createBlock } = window.wp.blocks;
@@ -40,6 +44,7 @@ async function seedOverviewParagraphs(page, lockSecond) {
     );
   }, !!lockSecond);
   await expect.poll(async () => (await blockNames(page)).length).toBe(6);
+  await waitForCanvas(page);
 }
 
 /** Top-level paragraph contents in document order — the assertion
@@ -154,6 +159,8 @@ test.describe('section overview (R6)', () => {
   test('picking a box reveals its controls; a move announces and keeps focus on that box', async ({ page }) => {
     await openNewPost(page);
     await seedOverviewBlocks(page);
+    // The overview places its boxes from the canvas, which can load after openNewPost (#121, #145).
+    await waitForCanvas(page);
     await page.locator('#toolrail-rail [data-tool="overview"]').click();
 
     const ids = await page.evaluate(() =>
@@ -581,6 +588,8 @@ test.describe('section overview (R6)', () => {
   test('"Reorder inside" is unavailable while several blocks are selected (issue #21)', async ({ page }) => {
     await openNewPost(page);
     await seedOverviewBlocks(page);
+    // The overview places its boxes from the canvas, which can load after openNewPost (#121, #145).
+    await waitForCanvas(page);
     await page.locator('#toolrail-rail [data-tool="overview"]').click();
     const ids = await page.evaluate(() =>
       window.wp.data.select('core/block-editor').getBlockOrder('')
@@ -623,6 +632,8 @@ test.describe('section overview (R6)', () => {
   test('every root change that drops a group selection says so (issue #21)', async ({ page }) => {
     await openNewPost(page);
     await seedOverviewBlocks(page);
+    // The overview places its boxes from the canvas, which can load after openNewPost (#121, #145).
+    await waitForCanvas(page);
     await page.locator('#toolrail-rail [data-tool="overview"]').click();
     const topIds = await page.evaluate(() =>
       window.wp.data.select('core/block-editor').getBlockOrder('')
@@ -1133,6 +1144,8 @@ test.describe('section overview (R6)', () => {
   test('Escape exits from a drilled-in level in one press (owner decision 2026-09-01)', async ({ page }) => {
     await openNewPost(page);
     await seedOverviewBlocks(page);
+    // The overview places its boxes from the canvas, which can load after openNewPost (#121, #145).
+    await waitForCanvas(page);
     await page.locator('#toolrail-rail [data-tool="overview"]').click();
     const topIds = await page.evaluate(() =>
       window.wp.data.select('core/block-editor').getBlockOrder('')
@@ -1154,6 +1167,8 @@ test.describe('section overview (R6)', () => {
   test('the reorder-controls focus ring clears 3:1 on its own surface', async ({ page }) => {
     await openNewPost(page);
     await seedOverviewBlocks(page);
+    // The overview places its boxes from the canvas, which can load after openNewPost (#121, #145).
+    await waitForCanvas(page);
     await page.locator('#toolrail-rail [data-tool="overview"]').click();
     const firstId = await page.evaluate(() =>
       window.wp.data.select('core/block-editor').getBlockOrder('')[0]
@@ -1223,6 +1238,8 @@ test.describe('section overview (R6)', () => {
 
     // The overview path.
     await seedOverviewBlocks(page);
+    // The overview places its boxes from the canvas, which can load after openNewPost (#121, #145).
+    await waitForCanvas(page);
     await page.locator('#toolrail-rail [data-tool="overview"]').click();
     const ids = await page.evaluate(() =>
       window.wp.data.select('core/block-editor').getBlockOrder('')
@@ -1255,6 +1272,7 @@ test.describe('section overview (R6)', () => {
     expect(await page.evaluate(() =>
       window.wp.data.select('core/editor').isEditedPostDirty()
     )).toBe(false);
+    // No canvas wait for this round trip: it reads only the store's dirty flag (#145).
     await page.locator('#toolrail-rail [data-tool="overview"]').click();
     await expect(page.locator('#toolrail-overview')).toBeVisible();
     await page.locator('#toolrail-rail [data-tool="overview"]').click();
@@ -1482,6 +1500,8 @@ test.describe('section overview (R6)', () => {
       ]);
     });
     await expect.poll(async () => (await blockNames(page)).length).toBe(3);
+    // The overview places its boxes from the canvas, which can load after openNewPost (#121, #145).
+    await waitForCanvas(page);
     await page.locator('#toolrail-rail [data-tool="overview"]').click();
 
     const ids = await page.evaluate(() =>
@@ -1529,6 +1549,8 @@ test.describe('section overview (R6)', () => {
   test('narrowing below the small-screen breakpoint closes the overview instead of stranding it', async ({ page }) => {
     await openNewPost(page);
     await seedOverviewBlocks(page);
+    // The overview places its boxes from the canvas, which can load after openNewPost (#121, #145).
+    await waitForCanvas(page);
     await page.locator('#toolrail-rail [data-tool="overview"]').click();
     await expect(page.locator('#toolrail-overview')).toBeVisible();
 
@@ -1548,6 +1570,7 @@ test.describe('section overview (R6)', () => {
   test('opening disarms an armed tool, and the overlay captures canvas clicks', async ({ page }) => {
     await openNewPost(page);
     await seedOverviewBlocks(page);
+    // No canvas wait: this test reads the rail, the overlay and the store, never the canvas (#145).
 
     await page.locator('#toolrail-rail [data-tool="pin:core/group"]').click();
     await expect(page.locator('#toolrail-rail [data-tool="pin:core/group"]')).toHaveAttribute('aria-pressed', 'true');
@@ -1587,6 +1610,8 @@ test.describe('section overview (R6)', () => {
       );
     });
     await expect.poll(async () => (await blockNames(page)).length).toBe(30);
+    // The overview fits its zoom to the canvas, which can load after openNewPost (#121, #145).
+    await waitForCanvas(page);
     await page.locator('#toolrail-rail [data-tool="overview"]').click();
     await expect(page.locator('#toolrail-overview .toolrail-ov-box').first()).toBeVisible();
 
@@ -1664,6 +1689,9 @@ test.describe('section overview (R6)', () => {
   test('opening clears the selected block\'s toolbar; closing restores the selection', async ({ page }) => {
     await openNewPost(page);
     await seedOverviewBlocks(page);
+    // The focus check below fails if a late canvas mounts the selected
+    // block and core moves focus into it (#121, #145).
+    await waitForCanvas(page);
 
     const picked = await page.evaluate(() => {
       const order = window.wp.data.select('core/block-editor').getBlockOrder('');
@@ -1836,6 +1864,8 @@ test.describe('section overview (R6)', () => {
       ]);
     });
     await expect.poll(async () => (await blockNames(page)).length).toBe(3);
+    // The new blocks must be on the canvas before the overview measures it (#145).
+    await waitForCanvas(page);
     await page.locator('#toolrail-rail [data-tool="overview"]').click();
     await expect(page.locator('#toolrail-overview .toolrail-ov-box').first()).toBeVisible();
     await page.waitForTimeout(120);
@@ -1853,6 +1883,8 @@ test.describe('section overview (R6)', () => {
   test('a section can be dragged to a new spot — pointer sugar over the same move', async ({ page }) => {
     await openNewPost(page);
     await seedOverviewBlocks(page);
+    // The overview places its boxes from the canvas, which can load after openNewPost (#121, #145).
+    await waitForCanvas(page);
     await page.locator('#toolrail-rail [data-tool="overview"]').click();
 
     const ids = await page.evaluate(() =>
@@ -1915,6 +1947,8 @@ test.describe('section overview (R6)', () => {
       );
     });
     await expect.poll(async () => (await blockNames(page)).length).toBe(41);
+    // The overview fits its zoom and pan to the canvas, which can load after openNewPost (#121, #145).
+    await waitForCanvas(page);
     const ids = await page.evaluate(() =>
       window.wp.data.select('core/block-editor').getBlockOrder('')
     );
@@ -2010,6 +2044,8 @@ test.describe('section overview (R6)', () => {
       );
     });
     await expect.poll(async () => (await blockNames(page)).length).toBe(12);
+    // The first open fits its zoom to the canvas, which can load after openNewPost (#121, #145).
+    await waitForCanvas(page);
     const tool = page.locator('#toolrail-rail [data-tool="overview"]');
     const overlay = page.locator('#toolrail-overview');
     const zoomLabel = overlay.locator('.toolrail-ov-zoomlabel');
@@ -2030,6 +2066,7 @@ test.describe('section overview (R6)', () => {
     // value, not the zoom the last overview left.
     await page.evaluate(() => window.wp.data.dispatch('core/block-editor').resetBlocks([]));
     await expect.poll(async () => (await blockNames(page)).length).toBe(0);
+    // No canvas wait: a canvas with no block to measure is the case under test.
     await tool.click();
     await expect(overlay).toBeVisible();
     await page.waitForTimeout(400);
@@ -2169,6 +2206,8 @@ test.describe('overview follows late canvas changes (#64)', () => {
       );
     });
     await expect.poll(async () => (await blockNames(page)).length).toBe(4);
+    // The timed passes below must start on a canvas that is already there (#121, #145).
+    await waitForCanvas(page);
 
     await page.locator('#toolrail-rail [data-tool="overview"]').click();
     await expect(page.locator('#toolrail-overview')).toBeVisible();
@@ -2381,6 +2420,8 @@ test.describe('overview drag stress (grids, columns, notices)', () => {
       ]);
     });
     await expect.poll(async () => (await blockNames(page)).length).toBe(1);
+    // The overview places its boxes from the canvas, which can load after openNewPost (#121, #145).
+    await waitForCanvas(page);
 
     const gridId = await drillIntoFirst(page);
     const pts = await boxPointsByContent(page, gridId);
@@ -2417,6 +2458,8 @@ test.describe('overview drag stress (grids, columns, notices)', () => {
       ]);
     });
     await expect.poll(async () => (await blockNames(page)).length).toBe(1);
+    // The overview places its boxes from the canvas, which can load after openNewPost (#121, #145).
+    await waitForCanvas(page);
 
     const gridId = await drillIntoFirst(page);
     const pts = await boxPointsByContent(page, gridId);
@@ -2445,6 +2488,8 @@ test.describe('overview drag stress (grids, columns, notices)', () => {
       ]);
     });
     await expect.poll(async () => (await blockNames(page)).length).toBe(1);
+    // The overview places its boxes from the canvas, which can load after openNewPost (#121, #145).
+    await waitForCanvas(page);
 
     const columnsId = await drillIntoFirst(page);
     const pts = await boxPointsByContent(page, columnsId);
@@ -2474,6 +2519,8 @@ test.describe('overview drag stress (grids, columns, notices)', () => {
       );
     });
     await expect.poll(async () => (await blockNames(page)).length).toBe(6);
+    // The overview places its boxes from the canvas, which can load after openNewPost (#121, #145).
+    await waitForCanvas(page);
 
     await page.locator('#toolrail-rail [data-tool="overview"]').click();
     await expect(page.locator('#toolrail-overview')).toBeVisible();
@@ -2611,6 +2658,8 @@ test.describe('overview drag stress (grids, columns, notices)', () => {
       ].concat(Array.from({ length: 12 }, () => createBlock('core/separator'))));
     });
     await expect.poll(async () => (await blockNames(page)).length).toBe(13);
+    // The overview fits its zoom to the canvas, which can load after openNewPost (#121, #145).
+    await waitForCanvas(page);
 
     await page.locator('#toolrail-rail [data-tool="overview"]').click();
     await expect(page.locator('#toolrail-overview')).toBeVisible();
@@ -2826,6 +2875,8 @@ test.describe('overview follows a dock change (#118)', () => {
     await openNewPost(page);
     await page.evaluate(() => window.toolrail.setDock('left'));
     await seedOverviewBlocks(page);
+    // The overview places its boxes from the canvas, which can load after openNewPost (#121, #145).
+    await waitForCanvas(page);
 
     await page.locator('#toolrail-rail [data-tool="overview"]').click();
     await expect(page.locator('#toolrail-overview')).toBeVisible();
