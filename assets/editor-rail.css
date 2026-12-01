@@ -731,6 +731,13 @@ body.toolrail-dragging * {
     background: var(--toolrail-hover);
 }
 
+/* An item that belongs to the item above it: a saved set's "Use for
+   Pages" check item (#94). The indent shows which set it belongs to; the
+   accessible name says it in words. */
+.toolrail-flyout-subitem {
+    padding-inline-start: 26px;
+}
+
 .toolrail-flyout-item:focus-visible {
     outline: 2px solid var(--toolrail-focus-ring);
     outline-offset: -2px;
@@ -962,6 +969,30 @@ body.toolrail-dragging * {
 .toolrail-settings-wraprow,
 .toolrail-settings-sharedrow {
     flex-wrap: wrap;
+}
+
+/* The post types that use a saved set (#94): a list on its own line under
+   the set's name and buttons, indented, one row for each post type. */
+.toolrail-settings-posttypes {
+    flex: 1 0 100%;
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    padding-inline-start: 16px;
+}
+
+.toolrail-settings-posttyperow {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 0;
+}
+
+.toolrail-settings-posttypename {
+    flex: 1 1 auto;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 /* "Shared by <display name>": the name comes from another user and can be

@@ -3576,6 +3576,11 @@
       if (child.radio) {
         item.setAttribute('role', 'menuitemradio');
         item.setAttribute('aria-checked', child.checked ? 'true' : 'false');
+      // An on/off choice the menu computes when it opens (a set's "Use
+      // for Pages" item, #94) is a checkbox item with its state given.
+      } else if (child.checkbox) {
+        item.setAttribute('role', 'menuitemcheckbox');
+        item.setAttribute('aria-checked', child.checked ? 'true' : 'false');
       // A toggle child (onActivate + isActive — a provider's "Snap to
       // guides") is a checkbox item, so its state is perceivable: a
       // plain menuitem has no way to say "on". The flyout closes on
@@ -3594,6 +3599,15 @@
       }
       item.dataset.tool = child.id;
       item.tabIndex = -1;
+      // An item that belongs to the item above it is indented. Several
+      // such items can have the same visible text, so each can carry a
+      // fuller accessible name that starts with that text (#94).
+      if (child.subItem) {
+        item.classList.add('toolrail-flyout-subitem');
+      }
+      if (child.ariaLabel) {
+        item.setAttribute('aria-label', child.ariaLabel);
+      }
       if (child.icon) {
         var ic = document.createElement('span');
         ic.className = 'toolrail-flyout-icon';

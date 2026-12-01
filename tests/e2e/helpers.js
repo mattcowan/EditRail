@@ -744,6 +744,97 @@ async function seedOverviewBlocks(page) {
   await expect.poll(async () => (await blockNames(page)).length).toBe(3);
 }
 
+/**
+ * Record, in each document of the page, every text that wp.a11y's live
+ * regions get and every snackbar that appears (window.__e2eSaid; read it
+ * with said()). A message the editor speaks while it loads can be
+ * replaced in the live region by a later core message (seen in Firefox),
+ * and a snackbar closes itself after 10 s, so the end state alone cannot
+ * show it. A no-break space (speak() adds one to repeat a message) reads
+ * as a space. Call it before the page loads the document to watch.
+ *
+ * @param {import('@playwright/test').Page} page A page of the test.
+ * @return {Promise<void>}
+ */
+async function recordMessages(page) {
+  await page.addInitScript(() => {
+    window.__e2eSaid = [];
+    const note = (text) => {
+      const clean = (text || '').replace(/\u00a0/g, ' ').trim();
+      if (clean) {
+        window.__e2eSaid.push(clean);
+      }
+    };
+    new MutationObserver((records) => {
+      // One speak() is two changes to a region that holds text (it empties
+      // the region, then writes), so a region counts once per batch.
+      const regions = new Set();
+      records.forEach((record) => {
+        const target = record.target.nodeType === 3 ? record.target.parentElement : record.target;
+        const region = target && target.closest ? target.closest('#a11y-speak-polite, #a11y-speak-assertive') : null;
+        if (region && !regions.has(region)) {
+          regions.add(region);
+          note(region.textContent);
+        }
+        record.addedNodes.forEach((node) => {
+          if (node.nodeType !== 1) {
+            return;
+          }
+          const bars = node.matches('.components-snackbar') ? [node] : node.querySelectorAll('.components-snackbar');
+          bars.forEach((bar) => note('snackbar: ' + bar.textContent));
+        });
+      });
+    }).observe(document, { subtree: true, childList: true, characterData: true });
+  });
+}
+
+/** What this document has said so far (recordMessages()). */
+function said(page) {
+  return page.evaluate(() => window.__e2eSaid || []);
+}
+
+/**
+ * Open a new item of a post type ('post', 'page', …) with the rail up, on
+ * the account as it is (no reset: call openNewPost() first for that).
+ *
+ * Core offers starter patterns in a modal ("Choose a pattern") on a new
+ * item when the theme has patterns for its post type. It takes focus,
+ * which closes an open flyout, and covers the toolbar. It opens once the
+ * block patterns have loaded, so for a page this waits for them, and then
+ * closes the modal when it came, unless `keepChooser` is set. Closing it
+ * changes no preference value (core writes back the default, true).
+ *
+ * @param {import('@playwright/test').Page} page     A page of the test.
+ * @param {string}                          postType The post type slug.
+ * @param {{keepChooser?: boolean}}         [opts]   keepChooser: leave the
+ *   modal open.
+ * @return {Promise<{chooser: boolean}>} Whether the modal came.
+ */
+async function openNewItem(page, postType, opts) {
+  await page.goto('/wp-admin/post-new.php' + (postType === 'post' ? '' : '?post_type=' + postType));
+  await expect(page.locator('#toolrail-rail')).toBeVisible({ timeout: 20000 });
+  await page.waitForFunction(() => window.toolrail.prefs.isReady());
+  if (postType !== 'page') {
+    return { chooser: false };
+  }
+  await page.waitForFunction(
+    () => window.wp.data.select('core').hasFinishedResolution('getBlockPatterns', []),
+    null,
+    { timeout: 15000 }
+  ).catch(() => {});
+  const chooser = page.getByRole('dialog', { name: 'Choose a pattern' });
+  try {
+    await chooser.waitFor({ state: 'visible', timeout: 3000 });
+  } catch (e) {
+    return { chooser: false }; // No starter patterns on this site.
+  }
+  if (!(opts && opts.keepChooser)) {
+    await chooser.getByRole('button', { name: 'Close' }).click();
+    await expect(chooser).toHaveCount(0);
+  }
+  return { chooser: true };
+}
+
 /** Text of core's polite live region — what wp.a11y.speak() last said. */
 const liveText = (page) => page.evaluate(() => {
   const el = document.getElementById('a11y-speak-polite');
@@ -769,4 +860,7 @@ module.exports = {
   setColor,
   seedOverviewBlocks,
   liveText,
+  recordMessages,
+  said,
+  openNewItem,
 };

@@ -38,6 +38,7 @@
   var PIN_META_KEY = T.PIN_META_KEY;
   var SET_META_KEY = T.SET_META_KEY;
   var SETS_BUTTON_HIDDEN_KEY = T.SETS_BUTTON_HIDDEN_KEY;
+  var POST_TYPE_SETS_KEY = T.POST_TYPE_SETS_KEY;
   var SETS_TOOL_ID = T.SETS_TOOL_ID;
   var TOOLBARS_BUTTON_HIDDEN_KEY = T.TOOLBARS_BUTTON_HIDDEN_KEY;
   var TOOLBAR_LIST_TOOL_ID = T.TOOLBAR_LIST_TOOL_ID;
@@ -1330,7 +1331,662 @@ var DASHICON_NAMES = [
     delete map[name];
     persistConfigs(map);
     setConfigMeta(name, null);
+    // The post types that used the set go back to "no set" (#94).
+    var types = postTypesUsing({ own: name });
+    if (types.length) {
+      var byType = loadPostTypeSets();
+      types.forEach(function (type) {
+        delete byType[type];
+      });
+      persistPostTypeSets(byType);
+    }
     return true;
+  }
+
+  // -------------------------------------------------------------------
+  // A saved set for each post type (#94). The author maps a post type to
+  // one of their own saved sets, or to a set another user shares (#98),
+  // from the Saved sets menu. When the editor opens an item of that post
+  // type, the set loads into the main toolbar, but only when the
+  // toolbar's pins match a saved or shared set now, so no unsaved
+  // arrangement is ever replaced.
+  //
+  // The map's values are ENTRIES, one shape each: {own: "<set name>"} or
+  // {shared: "<shared set id>"} (the id as a string of digits). Anything
+  // else, and an entry whose set is gone, counts as "no set".
+  // -------------------------------------------------------------------
+
+  /**
+   * One stored entry, checked: exactly one key, `own` with a set name
+   * that is not empty, or `shared` with a shared set's ID as a string of
+   * digits. The value is new in 1.0.6, so no older shape is read.
+   *
+   * @param {*} raw A stored value.
+   * @return {Object|null} {own: name} or {shared: id}, or null.
+   */
+  function normalizePostTypeEntry(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      return null;
+    }
+    var keys = Object.keys(raw);
+    if (keys.length !== 1) {
+      return null;
+    }
+    if (keys[0] === 'own' && typeof raw.own === 'string' && raw.own !== '') {
+      return { own: raw.own };
+    }
+    if (keys[0] === 'shared' && typeof raw.shared === 'string' && /^[1-9][0-9]*$/.test(raw.shared)) {
+      return { shared: raw.shared };
+    }
+    return null;
+  }
+
+  /**
+   * Whether two checked entries name the same set.
+   *
+   * @param {Object|null} a An entry.
+   * @param {Object|null} b An entry.
+   * @return {boolean}
+   */
+  function sameEntry(a, b) {
+    return !!(a && b) && a.own === b.own && a.shared === b.shared;
+  }
+
+  /**
+   * The post type map, {postType: entry}, with only checked entries
+   * (normalizePostTypeEntry). Prototype-less like the configs map, so a
+   * post type called '__proto__' is an ordinary key.
+   *
+   * @return {Object} The map; empty when nothing (valid) is stored.
+   */
+  function loadPostTypeSets() {
+    var out = Object.create(null);
+    try {
+      var raw = readKey(POST_TYPE_SETS_KEY);
+      var parsed = raw ? JSON.parse(raw) : null;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        Object.keys(parsed).forEach(function (type) {
+          var entry = type ? normalizePostTypeEntry(parsed[type]) : null;
+          if (entry) {
+            out[type] = entry;
+          }
+        });
+      }
+    } catch (e) {
+      /* Unparseable or unavailable storage — an empty map is correct. */
+    }
+    return out;
+  }
+
+  /**
+   * Write the post type map back. The automatic load watches this key
+   * for a change that came from outside the rail (core's late attach,
+   * see checkPostTypeSet), so the rail's own write is noted as seen
+   * first: writeKey dispatches, and the store subscription runs before
+   * writeKey returns.
+   *
+   * @param {Object} map Post type to entry.
+   * @return {void}
+   */
+  function persistPostTypeSets(map) {
+    var raw = JSON.stringify(map);
+    postTypeCheck.seen = raw;
+    writeKey(POST_TYPE_SETS_KEY, raw);
+  }
+
+  /**
+   * The post type of the item the editor has open, from the core/editor
+   * store. '' outside an editor that has one.
+   *
+   * @return {string} The post type slug, or ''.
+   */
+  function currentPostType() {
+    try {
+      var type = wp.data.select('core/editor').getCurrentPostType();
+      return typeof type === 'string' ? type : '';
+    } catch (e) {
+      return '';
+    }
+  }
+
+  /**
+   * A post type's plural name ("Pages"), when core has it now. Reading it
+   * starts core's request for it when nobody has yet, so a later call
+   * gets the name. Until then, and for a post type the site no longer
+   * registers, the slug stands in: a message must never wait for it.
+   *
+   * @param {string} type Post type slug.
+   * @return {{name: string, resolved: boolean}} The name to show, and
+   *                                             whether it is core's.
+   */
+  function postTypeName(type) {
+    var sel = coreSelect();
+    var record;
+    try {
+      record = sel && typeof sel.getPostType === 'function' ? sel.getPostType(type) : null;
+    } catch (e) {
+      record = null;
+    }
+    var name = record && record.labels && record.labels.name;
+    return typeof name === 'string' && name !== ''
+      ? { name: name, resolved: true }
+      : { name: type, resolved: false };
+  }
+
+  /**
+   * Call back with a post type's plural name as soon as core has it: at
+   * once when it is already in the store, else when core's request ends.
+   * A failed request, or a post type the site does not register, gives
+   * the slug, so the callback always runs.
+   *
+   * @param {string}   type     Post type slug.
+   * @param {Function} callback Receives the name.
+   * @return {void}
+   */
+  function whenPostTypeName(type, callback) {
+    var now = postTypeName(type);
+    if (now.resolved || !(wp.data && typeof wp.data.resolveSelect === 'function')) {
+      callback(now.name);
+      return;
+    }
+    var done = false;
+    var finish = function () {
+      if (!done) {
+        done = true;
+        callback(postTypeName(type).name);
+      }
+    };
+    try {
+      wp.data.resolveSelect('core').getPostType(type).then(finish, finish);
+    } catch (e) {
+      finish();
+    }
+  }
+
+  /**
+   * A post type's stored entry, checked, whether or not its set exists.
+   *
+   * @param {string} type Post type slug.
+   * @return {Object|null} The entry, or null for none.
+   */
+  function postTypeEntry(type) {
+    var map = loadPostTypeSets();
+    return type && Object.prototype.hasOwnProperty.call(map, type) ? map[type] : null;
+  }
+
+  /**
+   * The set an entry points to now, as one shape for both kinds, or null
+   * when it points to nothing: an own set that does not exist, or a
+   * shared set that the last list did not have. A shared entry is only
+   * as good as that list, so before the list arrives it reads as null;
+   * the automatic load waits for the list first (whenSharedSetsSettled).
+   * An entry whose set is gone is kept, not removed: it changes nothing,
+   * and Toolbar settings lists it with Remove (stalePostTypeEntries).
+   *
+   * @param {Object|null} entry A checked entry.
+   * @return {Object|null} {label, blocks, load}: the name the menu shows,
+   *                       the set's slots (normalized), and a function
+   *                       that loads it into the main toolbar and
+   *                       returns whether it did.
+   */
+  function resolvePostTypeEntry(entry) {
+    if (!entry) {
+      return null;
+    }
+    if (entry.own) {
+      var configs = loadConfigs();
+      if (!Object.prototype.hasOwnProperty.call(configs, entry.own)) {
+        return null;
+      }
+      return {
+        label: entry.own,
+        blocks: normalizeSlots(configs[entry.own]),
+        load: function () {
+          return loadConfig(entry.own, mainToolbar);
+        }
+      };
+    }
+    var item = findSharedSet(Number(entry.shared));
+    if (!item) {
+      return null;
+    }
+    return {
+      label: sharedSetMenuLabel(item),
+      blocks: item.blocks,
+      load: function () {
+        return loadSharedSet(item.id, mainToolbar);
+      }
+    };
+  }
+
+  /**
+   * The post types whose entry names one set, in stored order.
+   *
+   * @param {Object} entry {own: name} or {shared: id}.
+   * @return {string[]} Post type slugs.
+   */
+  function postTypesUsing(entry) {
+    var map = loadPostTypeSets();
+    return Object.keys(map).filter(function (type) {
+      return sameEntry(map[type], entry);
+    });
+  }
+
+  /**
+   * The entries whose set is gone, for Toolbar settings to list with
+   * Remove: an own set that does not exist (a name deleted in another
+   * tab, or a hand-edited value), and a shared set that a successful
+   * read of the list did not have (its owner stopped sharing it, which
+   * cannot change this user's preferences). Before such a read, and
+   * after a failed one, a shared entry is not called gone.
+   *
+   * @return {Array} {type, entry} each, in stored order.
+   */
+  function stalePostTypeEntries() {
+    var map = loadPostTypeSets();
+    return Object.keys(map).filter(function (type) {
+      var entry = map[type];
+      if (entry.shared && sharedSetsRead !== 'ok') {
+        return false;
+      }
+      return !resolvePostTypeEntry(entry);
+    }).map(function (type) {
+      return { type: type, entry: map[type] };
+    });
+  }
+
+  /**
+   * Map a post type to a set, or remove its entry with null. One set per
+   * post type, so a new set replaces the entry.
+   *
+   * @param {string}      type  Post type slug.
+   * @param {Object|null} entry {own: name} or {shared: id}, or null to
+   *                            remove the entry.
+   * @return {boolean} True when the map changed.
+   */
+  function setPostTypeSet(type, entry) {
+    if (typeof type !== 'string' || type === '') {
+      return false;
+    }
+    var next = normalizePostTypeEntry(entry);
+    if (entry && !next) {
+      return false;
+    }
+    var map = loadPostTypeSets();
+    if (next) {
+      if (sameEntry(map[type], next)) {
+        return false;
+      }
+      map[type] = next;
+    } else if (Object.prototype.hasOwnProperty.call(map, type)) {
+      delete map[type];
+    } else {
+      return false;
+    }
+    persistPostTypeSets(map);
+    return true;
+  }
+
+  /**
+   * Show a message about an automatic change as a snackbar, and speak it.
+   * The toolbar changed (or did not) with no press from the author, so a
+   * sighted author must see why, and a screen-reader user must hear it.
+   * The snackbar does not speak (speak: false), so the message is heard
+   * through the rail's own live region: once, or once more after core's
+   * "Choose a pattern" dialog (respeakAfterStartDialog). The fixed id
+   * keeps one notice at most.
+   *
+   * @param {string} message Plain text.
+   * @return {void}
+   */
+  function noticePostTypeSet(message) {
+    speak(message);
+    try {
+      var notices = wp.data.dispatch('core/notices');
+      if (notices && typeof notices.createInfoNotice === 'function') {
+        notices.createInfoNotice(message, { type: 'snackbar', id: 'toolrail-post-type-set', speak: false });
+      }
+    } catch (e) {
+      /* No notices store — the live region above still spoke. */
+    }
+    respeakAfterStartDialog(message);
+  }
+
+  // Core's "Choose a pattern" dialog for a new item (StartPageOptions in
+  // wp-includes/js/dist/editor.js, WordPress 7.1). Its Modal frame has
+  // this class, and the Modal is a portal into document.body, so the
+  // dialog is open exactly while a child of body holds this node.
+  var START_DIALOG_SELECTOR = '.editor-start-page-options__modal';
+  // How long to watch for that dialog to OPEN after a message: 10 s, the
+  // time core shows a snackbar (the same message, on screen) before it
+  // closes itself. Core opens the dialog when the block patterns have
+  // loaded, one REST read on a new item; after 10 s a repeat would come
+  // with no snackbar beside it, out of context.
+  var START_DIALOG_OPEN_WAIT_MS = 10000;
+  // Once the block patterns have loaded and the dialog has not opened,
+  // the watch stops after this much more: the dialog renders in the
+  // editor's next update after the patterns arrive.
+  var START_DIALOG_GRACE_MS = 1000;
+
+  /**
+   * Whether core can still open its "Choose a pattern" dialog on this
+   * item: the same two conditions core checks first (StartPageOptions),
+   * the author's "enableChoosePatternModal" preference and an empty,
+   * unedited item. Core's third condition, a pattern made for the post
+   * type, is what the watch below waits for.
+   *
+   * @return {boolean}
+   */
+  function startDialogMayOpen() {
+    try {
+      return !!wp.data.select('core/preferences').get('core', 'enableChoosePatternModal')
+        && !!wp.data.select('core/editor').isEditedPostEmpty();
+    } catch (e) {
+      return false;
+    }
+  }
+
+  /**
+   * @return {boolean} Whether core-data has loaded the block patterns.
+   */
+  function blockPatternsLoaded() {
+    var sel = coreSelect();
+    try {
+      return !!(sel && sel.hasFinishedResolution('getBlockPatterns', []));
+    } catch (e) {
+      return false;
+    }
+  }
+
+  /**
+   * Speak a message once more when core's "Choose a pattern" dialog
+   * closes, if the dialog was open when the message was spoken or opens
+   * soon after. The dialog takes focus as it opens, and a screen reader
+   * then reads the dialog: the message, spoken at about the same time,
+   * was lost (Firefox: a later live-region message replaced it). With no
+   * such dialog, nothing waits and nothing repeats.
+   *
+   * The watch is a MutationObserver on document.body's own children (the
+   * dialog's portal is one), so it costs nothing while other parts of
+   * the editor change. It stops when the dialog closes (after the one
+   * repeat), when the dialog cannot open (startDialogMayOpen), when the
+   * patterns have loaded and the dialog has not opened within
+   * START_DIALOG_GRACE_MS, or after START_DIALOG_OPEN_WAIT_MS. An open
+   * dialog has no time limit: the repeat comes when the author closes it.
+   *
+   * @param {string} message The message to repeat.
+   * @return {void}
+   */
+  function respeakAfterStartDialog(message) {
+    if (!document.body || typeof window.MutationObserver !== 'function') {
+      return;
+    }
+    var open = !!document.querySelector(START_DIALOG_SELECTOR);
+    if (!open && !startDialogMayOpen()) {
+      return;
+    }
+    var openTimer = null;
+    var graceTimer = null;
+    var unsubscribe = null;
+    var observer = null;
+    var stopWaitingForOpen = function () {
+      window.clearTimeout(openTimer);
+      window.clearTimeout(graceTimer);
+      if (unsubscribe) {
+        unsubscribe();
+        unsubscribe = null;
+      }
+    };
+    var stop = function () {
+      stopWaitingForOpen();
+      observer.disconnect();
+    };
+    observer = new window.MutationObserver(function () {
+      var now = !!document.querySelector(START_DIALOG_SELECTOR);
+      if (now && !open) {
+        open = true;
+        stopWaitingForOpen();
+      } else if (!now && open) {
+        stop();
+        speak(message);
+      }
+    });
+    observer.observe(document.body, { childList: true });
+    if (open) {
+      return;
+    }
+    openTimer = window.setTimeout(stop, START_DIALOG_OPEN_WAIT_MS);
+    var armGrace = function () {
+      if (graceTimer || !blockPatternsLoaded()) {
+        return;
+      }
+      graceTimer = window.setTimeout(function () {
+        if (!open) {
+          stop();
+        }
+      }, START_DIALOG_GRACE_MS);
+      if (unsubscribe) {
+        unsubscribe();
+        unsubscribe = null;
+      }
+    };
+    armGrace();
+    if (!graceTimer && wp.data && typeof wp.data.subscribe === 'function') {
+      unsubscribe = wp.data.subscribe(armGrace, 'core');
+    }
+  }
+
+  // The automatic load's state for this page. It runs once: `done` is
+  // set when a set was found for the post type (loaded, already on the
+  // toolbar, or held back with the hint). `seen` is the map's stored
+  // string at the last look, so a store change that did not touch the
+  // map costs one read.
+  // `waiting` is set while waitForPostType() listens for the editor's
+  // post type.
+  var postTypeCheck = { done: false, seen: undefined, waiting: false };
+
+  /**
+   * Load the saved set of the open item's post type into the main
+   * toolbar, once per editor load.
+   *
+   * WHEN it runs: at boot, and again on each core/preferences change
+   * while the map read differs from the last look, until a set was
+   * found. That repeat is what makes it safe on a fresh account. There,
+   * core's preferences attach awaits a REST read and then replaces the
+   * whole store after boot (watchPersistenceAttach in editor-rail.js), so
+   * the boot look saw no map at all. When the attach brings a map, the
+   * stored string changes and the look runs again, against the
+   * account's real pins. The rail's own writes of the map are noted as
+   * seen (persistPostTypeSets), so a choice the author makes in the
+   * Saved sets menu never starts a load. When the editor has no post type
+   * yet at boot, the look waits for it (waitForPostType).
+   *
+   * SHARED SETS arrive later than the preferences: refreshSharedSets()
+   * reads them once per page over REST, started in boot(). When the
+   * decision needs that list (a {shared: id} entry, or pins that match
+   * no own set and so might match a shared one), the look waits for the
+   * read to end, success or failure (whenSharedSetsSettled), and decides
+   * then. After a failed read a shared entry is "no set" for this page,
+   * and pins that match no own set count as unsaved.
+   *
+   * WHAT it does, when the post type has a set that exists:
+   *  - the toolbar already shows the set's pins: nothing;
+   *  - the pins match a saved set or a listed shared set
+   *    (currentSetMenuId): load the set and say so ("Loaded the set
+   *    "Layout" for Pages.");
+   *  - else nothing changes, because those pins are saved nowhere, and
+   *    the author is told how to load the set by hand.
+   * A post type with no entry, or an own entry that names no set, changes
+   * nothing and leaves the look open for a later attach.
+   *
+   * @return {void}
+   */
+  function checkPostTypeSet() {
+    if (postTypeCheck.done || !T.prefsReady) {
+      return;
+    }
+    try {
+      var raw = readKey(POST_TYPE_SETS_KEY);
+      if (raw === postTypeCheck.seen) {
+        return;
+      }
+      var type = currentPostType();
+      if (!type) {
+        waitForPostType();
+        return;
+      }
+      postTypeCheck.seen = raw;
+      var entry = postTypeEntry(type);
+      if (!entry || (entry.own && !resolvePostTypeEntry(entry))) {
+        return;
+      }
+      // Done now, before a wait for the shared sets: the look runs once per
+      // editor load, so a later preferences change cannot start a second
+      // load. decidePostTypeSet() reads the pins and the map again when the
+      // wait ends, so it never acts on stale ones.
+      postTypeCheck.done = true;
+      if ((entry.shared || currentConfigName() === '') && !sharedSetsSettled()) {
+        whenSharedSetsSettled(function () {
+          decidePostTypeSet(type, raw);
+        });
+        return;
+      }
+      decidePostTypeSet(type, raw);
+    } catch (e) {
+      // A bad entry, or a store that throws, must never stop the editor.
+      postTypeCheck.done = true;
+      warn('the saved set for this post type could not be loaded: ' + e.message);
+    }
+  }
+
+  /**
+   * The decision of checkPostTypeSet(), once everything it needs is in.
+   * When it waited for the shared sets, the author may have changed the
+   * map in the meantime; their choice wins, and nothing loads.
+   *
+   * @param {string}      type Post type slug.
+   * @param {string|null} raw  The stored map when the look began.
+   * @return {void}
+   */
+  function decidePostTypeSet(type, raw) {
+    try {
+      if (readKey(POST_TYPE_SETS_KEY) !== raw) {
+        return;
+      }
+      var target = resolvePostTypeEntry(postTypeEntry(type));
+      if (!target) {
+        return;
+      }
+      if (JSON.stringify(target.blocks) === JSON.stringify(loadSlots(mainToolbar))) {
+        return;
+      }
+      if (currentSetMenuId() === '') {
+        whenPostTypeName(type, function (typeName) {
+          noticePostTypeSet(sprintf(
+            /* translators: 1: post type plural name, such as "Pages", 2: set name as the Saved sets menu shows it. */
+            __('%1$s use the set "%2$s". Load it from Saved sets.', 'editrail'),
+            typeName,
+            target.label
+          ));
+        });
+        return;
+      }
+      if (target.load()) {
+        whenPostTypeName(type, function (typeName) {
+          noticePostTypeSet(sprintf(
+            /* translators: 1: set name as the Saved sets menu shows it, 2: post type plural name, such as "Pages". */
+            __('Loaded the set "%1$s" for %2$s.', 'editrail'),
+            target.label,
+            typeName
+          ));
+        });
+      }
+    } catch (e) {
+      warn('the saved set for this post type could not be loaded: ' + e.message);
+    }
+  }
+
+  /**
+   * Run checkPostTypeSet() again once the editor knows its post type.
+   * boot() runs when _wpLoadBlockEditor resolves, and on WordPress 7.1 the
+   * editor sets up its post in its first render, which can come after
+   * that: core/editor's getCurrentPostType() is then still null at boot
+   * (measured on a new page, 2026-11-30). The check listens to
+   * core/preferences only, and a warm account may dispatch nothing there
+   * after boot, so it listens to core/editor here, once, until the post
+   * type is in.
+   *
+   * @return {void}
+   */
+  function waitForPostType() {
+    if (postTypeCheck.waiting || !(wp.data && typeof wp.data.subscribe === 'function')) {
+      return;
+    }
+    postTypeCheck.waiting = true;
+    var unsubscribe = wp.data.subscribe(function () {
+      if (!currentPostType()) {
+        return;
+      }
+      unsubscribe();
+      postTypeCheck.waiting = false;
+      checkPostTypeSet();
+    }, 'core/editor');
+  }
+
+  /**
+   * The Saved sets menu's check item for one set: "Use for Pages", with
+   * the open item's post type. Checked when that post type uses the set.
+   * Its accessible name starts with the visible text and adds the set's
+   * menu label, because several sets each have an item with the same
+   * text.
+   *
+   * @param {Object} entry {own: name} or {shared: id}: the set.
+   * @param {string} name  The set's label in the menu ("Layout", or
+   *                       "Layout (shared by Ada)").
+   * @param {string} type  The open item's post type slug.
+   * @return {Object} A flyout child descriptor.
+   */
+  function postTypeSetMenuItem(entry, name, type) {
+    var typeName = postTypeName(type).name;
+    var label = sprintf(
+      /* translators: %s: post type plural name, such as "Pages". */
+      __('Use for %s', 'editrail'),
+      typeName
+    );
+    var on = sameEntry(postTypeEntry(type), entry);
+    return {
+      // '-for-' and '-shared-for-', not ':', so no set name can produce
+      // these ids, and an own set's id never starts like a shared one's.
+      id: entry.own ? SETS_TOOL_ID + '-for-' + entry.own : SETS_TOOL_ID + '-shared-for-' + entry.shared,
+      label: label,
+      ariaLabel: sprintf(
+        /* translators: 1: "Use for Pages" (the visible text), 2: set name as the menu shows it. */
+        __('%1$s: %2$s', 'editrail'),
+        label,
+        name
+      ),
+      checkbox: true,
+      checked: on,
+      subItem: true,
+      supports: { canvas: false },
+      onActivate: function () {
+        setPostTypeSet(type, on ? null : entry);
+        speak(on
+          ? sprintf(
+            /* translators: 1: post type plural name, such as "Pages", 2: set name. */
+            __('%1$s no longer use the set "%2$s".', 'editrail'),
+            typeName,
+            name
+          )
+          : sprintf(
+            /* translators: 1: post type plural name, such as "Pages", 2: set name. */
+            __('%1$s now use the set "%2$s".', 'editrail'),
+            typeName,
+            name
+          ));
+        focusSetsButton();
+      }
+    };
   }
 
   // -------------------------------------------------------------------
@@ -1524,8 +2180,9 @@ var DASHICON_NAMES = [
    * GETTER, read from storage on every access: the flyout reads them when
    * it opens, so a set saved, deleted or imported since the rail was
    * built shows without a rebuild, and the checked item follows the
-   * current pins. The author's own sets come first, then the sets other
-   * users share (#98), each named with who shared it.
+   * current pins. The author's own sets come first, each followed by its
+   * "Use for <post type>" check item (#94), then the sets other users
+   * share (#98), each named with who shared it.
    *
    * @param {HTMLElement} wrapper The rail region (for the settings dialog).
    * @return {Object} The tool descriptor.
@@ -1541,9 +2198,13 @@ var DASHICON_NAMES = [
       enumerable: true,
       get: function () {
         var current = currentSetMenuId();
-        var items = Object.keys(loadConfigs()).map(function (name) {
+        // The open item's post type (#94): each own set gets a "Use for
+        // Pages" check item right after it. None outside a post editor.
+        var type = currentPostType();
+        var items = [];
+        Object.keys(loadConfigs()).forEach(function (name) {
           var id = SETS_TOOL_ID + ':' + name;
-          return {
+          items.push({
             id: id,
             // Text, never a mark alone: the author shares this set.
             label: ownSharedCopy(name)
@@ -1559,14 +2220,18 @@ var DASHICON_NAMES = [
             onActivate: function () {
               loadConfigFromMenu(name);
             }
-          };
+          });
+          if (type) {
+            items.push(postTypeSetMenuItem({ own: name }, name, type));
+          }
         });
         listedSharedSets().forEach(function (item) {
           // '-shared-' not ':', so no set name can produce this id.
           var sharedId = SETS_TOOL_ID + '-shared-' + item.id;
+          var sharedLabel = sharedSetMenuLabel(item);
           items.push({
             id: sharedId,
-            label: sharedSetMenuLabel(item),
+            label: sharedLabel,
             radio: true,
             checked: sharedId === current,
             supports: { canvas: false },
@@ -1574,6 +2239,9 @@ var DASHICON_NAMES = [
               loadSharedSetFromMenu(item.id);
             }
           });
+          if (type) {
+            items.push(postTypeSetMenuItem({ shared: String(item.id) }, sharedLabel, type));
+          }
         });
         items.push({
           // '-' not ':', so no set name can produce this id.
@@ -1754,6 +2422,12 @@ var DASHICON_NAMES = [
   var canShareSets = false;
   // The list request in flight, so a second caller joins it.
   var sharedSetsRequest = null;
+  // What this page knows of the list (#94): 'none' before the first
+  // request, 'pending' while it is out, 'ok' once a read succeeded (it
+  // stays 'ok'; a later failure keeps the last list), 'failed' when every
+  // read so far failed or there is no apiFetch. A post type's automatic
+  // load waits for 'ok' or 'failed' (whenSharedSetsSettled).
+  var sharedSetsRead = 'none';
   // A share or stop-sharing request is in flight. One at a time: a second
   // press while the first is out does nothing.
   var sharedSetBusy = false;
@@ -1833,15 +2507,22 @@ var DASHICON_NAMES = [
    * Take a list response: keep it, and when it changed what the user can
    * see, add or remove the Saved sets button and redraw an open dialog.
    *
-   * @param {*} body The response body: {can_share, sets}.
+   * The first successful read always counts as a change: before it,
+   * Toolbar settings cannot tell a post type's shared set that is no
+   * longer shared (stalePostTypeEntries, #94), so an open dialog is
+   * redrawn to show it.
+   *
+   * @param {*}       body      The response body: {can_share, sets}.
+   * @param {boolean} firstRead Whether this is the page's first
+   *                            successful read.
    * @return {void}
    */
-  function receiveSharedSets(body) {
+  function receiveSharedSets(body, firstRead) {
     var list = body && Array.isArray(body.sets)
       ? body.sets.map(normalizeSharedSet).filter(Boolean)
       : [];
     var share = !!(body && body.can_share === true);
-    var changed = share !== canShareSets || sharedSetsSignature(list) !== sharedSetsSignature(sharedSets);
+    var changed = !!firstRead || share !== canShareSets || sharedSetsSignature(list) !== sharedSetsSignature(sharedSets);
     sharedSets = list;
     canShareSets = share;
     if (changed) {
@@ -1871,22 +2552,74 @@ var DASHICON_NAMES = [
    */
   function refreshSharedSets() {
     if (!canFetchSharedSets()) {
+      sharedSetsRead = 'failed';
       return null;
     }
     if (sharedSetsRequest) {
       return sharedSetsRequest;
     }
+    if (sharedSetsRead === 'none') {
+      sharedSetsRead = 'pending';
+    }
     try {
       sharedSetsRequest = wp.apiFetch({ path: SHARED_SETS_PATH }).then(function (body) {
         sharedSetsRequest = null;
-        receiveSharedSets(body);
+        var firstRead = sharedSetsRead !== 'ok';
+        sharedSetsRead = 'ok';
+        receiveSharedSets(body, firstRead);
       }, function () {
         sharedSetsRequest = null;
+        if (sharedSetsRead !== 'ok') {
+          sharedSetsRead = 'failed';
+        }
       });
     } catch (e) {
       sharedSetsRequest = null;
+      if (sharedSetsRead !== 'ok') {
+        sharedSetsRead = 'failed';
+      }
     }
     return sharedSetsRequest;
+  }
+
+  /**
+   * @return {boolean} Whether a read of the shared sets has ended on this
+   *                   page, with the list or with a failure.
+   */
+  function sharedSetsSettled() {
+    return sharedSetsRead === 'ok' || sharedSetsRead === 'failed';
+  }
+
+  /**
+   * Call back once a read of the shared sets has ended, success or
+   * failure: at once when one has, else when the read in flight ends
+   * (refreshSharedSets joins it, or starts it when boot() has not yet).
+   * The callback runs once, also when the read throws.
+   *
+   * @param {Function} callback Takes no argument.
+   * @return {void}
+   */
+  function whenSharedSetsSettled(callback) {
+    if (sharedSetsSettled()) {
+      callback();
+      return;
+    }
+    var request = refreshSharedSets();
+    if (!request) {
+      if (sharedSetsRead !== 'ok') {
+        sharedSetsRead = 'failed';
+      }
+      callback();
+      return;
+    }
+    var called = false;
+    var once = function () {
+      if (!called) {
+        called = true;
+        callback();
+      }
+    };
+    request.then(once, once);
   }
 
   /**
@@ -2004,6 +2737,25 @@ var DASHICON_NAMES = [
   }
 
   /**
+   * Put a shared set from the last list on a toolbar: the one load of a
+   * shared set by its ID, for the Saved sets menu and for a post type's
+   * automatic load (#94), so the two can never differ. A shared set's
+   * Load in Toolbar settings applies the row's own copy of the entry.
+   *
+   * @param {number} id Post ID.
+   * @param {Object} tb The toolbar the set is loaded into.
+   * @return {boolean} True when the list had the set and it was applied.
+   */
+  function loadSharedSet(id, tb) {
+    var item = findSharedSet(id);
+    if (!item) {
+      return false;
+    }
+    applySet(item.blocks, item.labels, tb);
+    return true;
+  }
+
+  /**
    * Load a shared set from the Saved sets menu: the same as
    * loadConfigFromMenu() for one of the user's own sets, so it loads into
    * the first toolbar, which has the menu (#95).
@@ -2013,8 +2765,7 @@ var DASHICON_NAMES = [
    */
   function loadSharedSetFromMenu(id) {
     var item = findSharedSet(id);
-    if (item) {
-      applySet(item.blocks, item.labels, mainToolbar);
+    if (loadSharedSet(id, mainToolbar)) {
       speak(configLoadedMessage(item.name, mainToolbar));
     } else {
       speak(__('That set is no longer shared.', 'editrail'));
@@ -2384,6 +3135,17 @@ var DASHICON_NAMES = [
         by
       ));
       li.appendChild(stop);
+    }
+    // The post types that use this shared set (#94), as an own set's row
+    // shows them. The row already wraps.
+    var typeList = T.buildPostTypeList(
+      { shared: String(item.id) },
+      sharedSetMenuLabel(item),
+      '.toolrail-settings-sharedrow[data-shared-id="' + item.id + '"] ',
+      '.toolrail-settings-sharedload'
+    );
+    if (typeList) {
+      li.appendChild(typeList);
     }
     return li;
   }
@@ -2974,6 +3736,13 @@ var DASHICON_NAMES = [
   T.saveConfig = saveConfig;
   T.loadConfig = loadConfig;
   T.deleteConfig = deleteConfig;
+  T.loadPostTypeSets = loadPostTypeSets;
+  T.postTypeName = postTypeName;
+  T.whenPostTypeName = whenPostTypeName;
+  T.postTypesUsing = postTypesUsing;
+  T.stalePostTypeEntries = stalePostTypeEntries;
+  T.setPostTypeSet = setPostTypeSet;
+  T.checkPostTypeSet = checkPostTypeSet;
   T.isSetsButtonShown = isSetsButtonShown;
   T.reconcileSetsButton = reconcileSetsButton;
   T.configLoadedMessage = configLoadedMessage;
@@ -2987,6 +3756,7 @@ var DASHICON_NAMES = [
   T.ownSharedCopy = ownSharedCopy;
   T.listedSharedSets = listedSharedSets;
   T.ownSetShareControls = ownSetShareControls;
+  T.setRowSelector = setRowSelector;
   T.buildSharedSetRow = buildSharedSetRow;
   T.PATTERN_SLOT_PREFIX = PATTERN_SLOT_PREFIX;
   T.USER_PATTERN_SLOT_PREFIX = USER_PATTERN_SLOT_PREFIX;
