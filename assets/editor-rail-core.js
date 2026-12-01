@@ -115,6 +115,11 @@
   var SIDEBAR_WIDTH_KEY = 'toolrail-sidebar-width';
   var SIDEBAR_RESIZE_KEY = 'toolrail-sidebar-resize';
   var SETS_BUTTON_HIDDEN_KEY = 'toolrail-sets-button-hidden';
+  // A saved set for each post type (#94): one JSON object, post type
+  // slug to an entry, {"own": "<set name>"} or {"shared": "<shared set
+  // id>"}, such as {"page": {"own": "Layout"}}. No key, no entry, or an
+  // entry of any other shape means "no set" (normalizePostTypeEntry).
+  var POST_TYPE_SETS_KEY = 'toolrail-post-type-sets';
   // The Saved sets button's data-tool id (#93). Rail chrome, not a
   // registered tool, so allToolIds() reserves it.
   var SETS_TOOL_ID = 'saved-sets';
@@ -2646,6 +2651,7 @@
   T.PIN_META_KEY = PIN_META_KEY;
   T.SET_META_KEY = SET_META_KEY;
   T.SETS_BUTTON_HIDDEN_KEY = SETS_BUTTON_HIDDEN_KEY;
+  T.POST_TYPE_SETS_KEY = POST_TYPE_SETS_KEY;
   T.SETS_TOOL_ID = SETS_TOOL_ID;
   T.TOOLBARS_BUTTON_HIDDEN_KEY = TOOLBARS_BUTTON_HIDDEN_KEY;
   T.TOOLBAR_LIST_TOOL_ID = TOOLBAR_LIST_TOOL_ID;

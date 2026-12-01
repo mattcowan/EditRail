@@ -78,6 +78,7 @@ const RAIL_PREF_KEYS = [
   'toolrail-sidebar-width',
   'toolrail-sidebar-resize',
   'toolrail-sets-button-hidden',
+  'toolrail-post-type-sets',
   'toolrail-toolbars',
   'toolrail-toolbars-button-hidden',
 ];

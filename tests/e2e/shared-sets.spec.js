@@ -16,8 +16,10 @@
  */
 const crypto = require('crypto');
 const fs = require('fs');
-const { test, expect, AUTH, openNewPost, liveText, waitForPatternCatalog } = require('./helpers');
-const { openApi, turnOffWelcomeGuide } = require('./prefs-account');
+const {
+  test, expect, AUTH, openNewPost, liveText, waitForPatternCatalog, waitForSavedPref, recordMessages, said, openNewItem,
+} = require('./helpers');
+const { openApi, turnOffWelcomeGuide, setRailScope, BASELINE } = require('./prefs-account');
 const { assertSafeBaseUrl } = require('../../scripts/lib/safe-base-url');
 
 const SETS = '/editrail/v1/sets';
@@ -612,4 +614,208 @@ test.describe('shared sets (#98)', () => {
       }
     });
   }
+
+  /*
+   * A saved set for each post type (#94), with shared sets. author2 maps
+   * the post type "post" (an Author cannot open a new page). editorAs()
+   * resets the account (openNewPost), and each test then writes the sets
+   * and the map on the server and opens a new post, so the rail boots on
+   * them.
+   */
+  const MAP_KEY = 'toolrail-post-type-sets';
+  const DEFAULT_PINS = JSON.parse(BASELINE['toolrail-quick-slots']);
+  const POST_TYPE_SET_WAIT = { timeout: 15000 };
+
+  /** The rail state for a #94 test, on the server, then a new post. */
+  async function openPostWith(page, values) {
+    await setRailScope(page, { ...BASELINE, ...values });
+    await openNewItem(page, 'post');
+  }
+
+  /** The Saved sets menu label of a set the Author shares. */
+  const sharedLabel = (name) => `${name} (shared by ${users.author.displayName})`;
+
+  /** Hold every GET of the shared-set list until release(); count them. */
+  async function holdSetsList(page) {
+    let release;
+    const held = new Promise((resolve) => {
+      release = resolve;
+    });
+    const state = { count: 0, release };
+    await page.route((url) => isSetsRequest(url.href), async (route) => {
+      if (route.request().method() !== 'GET') {
+        return route.fallback();
+      }
+      state.count++;
+      await held;
+      return route.fallback();
+    });
+    return state;
+  }
+
+  test('a post type that uses a shared set loads it, and Toolbar settings lists it with Remove (#94)', async ({ browser }) => {
+    test.slow(); // a fresh account's first editor load, then two more
+    const name = `for posts ${tag}`;
+    const id = await shareAs('author', setJson(name, ['core/quote', 'core/list']));
+    const { context, page } = await editorAs(browser, 'author2');
+    try {
+      await recordMessages(page);
+      await openPostWith(page, {
+        'toolrail-slot-configs': JSON.stringify({ Basic: DEFAULT_PINS }),
+        [MAP_KEY]: JSON.stringify({ post: { shared: String(id) } }),
+      });
+      await expect.poll(() => railPins(page, 'toolrail-rail'), POST_TYPE_SET_WAIT).toEqual(['pin:core/quote', 'pin:core/list']);
+      const message = `Loaded the set "${sharedLabel(name)}" for Posts.`;
+      await expect.poll(() => said(page)).toContain(message);
+      await expect.poll(() => said(page)).toContain('snackbar: ' + message);
+
+      // The menu: the shared set's own check item, checked.
+      const setsBtn = page.locator('#toolrail-rail [data-tool="saved-sets"]');
+      await setsBtn.click();
+      const check = page.getByRole('menuitemcheckbox', { name: `Use for Posts: ${sharedLabel(name)}` });
+      await expect(check).toHaveAttribute('aria-checked', 'true');
+      await expect(page.getByRole('menuitemcheckbox', { name: 'Use for Posts: Basic' })).toHaveAttribute('aria-checked', 'false');
+      await page.keyboard.press('Escape');
+
+      // Toolbar settings: the shared set's row lists the post type, with Remove.
+      await page.locator('#toolrail-rail [data-tool="settings"]').click();
+      const row = page.locator(`.toolrail-settings-sharedrow[data-shared-id="${id}"]`);
+      await expect(row.locator('.toolrail-settings-posttyperow')).toHaveText(/Used for Posts/);
+      const remove = row.locator('.toolrail-settings-posttyperemove');
+      await expect(remove).toHaveAccessibleName(`Remove the set ${sharedLabel(name)} from Posts`);
+      await remove.click();
+      await expect(page.locator('#toolrail-settings-status')).toHaveText(`Posts no longer use the set "${sharedLabel(name)}".`);
+      await expect(row.locator('.toolrail-settings-posttyperow')).toHaveCount(0);
+      await expect(row.locator('.toolrail-settings-sharedload')).toBeFocused();
+      await waitForSavedPref(page, MAP_KEY, (v) => v === '{}');
+    } finally {
+      await context.close();
+      await unshareAll('author');
+    }
+  });
+
+  test('pins that match only a shared set allow the load of a post type\'s own set (#94)', async ({ browser }) => {
+    test.slow();
+    await shareAs('author', setJson(`pins match ${tag}`, ['core/verse']));
+    const { context, page } = await editorAs(browser, 'author2');
+    try {
+      await recordMessages(page);
+      await openPostWith(page, {
+        'toolrail-quick-slots': JSON.stringify(['core/verse']),
+        'toolrail-slot-configs': JSON.stringify({ Layout: ['core/quote', 'core/separator'] }),
+        [MAP_KEY]: JSON.stringify({ post: { own: 'Layout' } }),
+      });
+      await expect.poll(() => railPins(page, 'toolrail-rail'), POST_TYPE_SET_WAIT).toEqual(['pin:core/quote', 'pin:core/separator']);
+      await expect.poll(() => said(page)).toContain('Loaded the set "Layout" for Posts.');
+    } finally {
+      await context.close();
+      await unshareAll('author');
+    }
+  });
+
+  test('the load waits for the shared-set list (#94)', async ({ browser }) => {
+    test.slow();
+    const name = `held ${tag}`;
+    const id = await shareAs('author', setJson(name, ['core/quote', 'core/list']));
+    const { context, page } = await editorAs(browser, 'author2');
+    let hold = null;
+    try {
+      await recordMessages(page);
+      await setRailScope(page, {
+        ...BASELINE,
+        'toolrail-slot-configs': JSON.stringify({ Basic: DEFAULT_PINS }),
+        [MAP_KEY]: JSON.stringify({ post: { shared: String(id) } }),
+      });
+      hold = await holdSetsList(page);
+      await openNewItem(page, 'post');
+      await expect.poll(() => hold.count).toBeGreaterThan(0);
+      // The preferences and the post type are in; only the list is out.
+      await page.waitForFunction(() => !!window.wp.data.select('core/editor').getCurrentPostType());
+      expect(await railPins(page, 'toolrail-rail')).toEqual(DEFAULT_PINS.map((n) => 'pin:' + n));
+      expect((await said(page)).filter((text) => text.indexOf('the set') !== -1)).toEqual([]);
+      hold.release();
+      await expect.poll(() => railPins(page, 'toolrail-rail'), POST_TYPE_SET_WAIT).toEqual(['pin:core/quote', 'pin:core/list']);
+      await expect.poll(() => said(page)).toContain(`Loaded the set "${sharedLabel(name)}" for Posts.`);
+    } finally {
+      if (hold) {
+        hold.release();
+      }
+      await page.unrouteAll({ behavior: 'ignoreErrors' });
+      await context.close();
+      await unshareAll('author');
+    }
+  });
+
+  test('a failed shared-set read: pins that match no own set count as unsaved, and a shared entry changes nothing (#94)', async ({ browser }) => {
+    test.slow();
+    const id = await shareAs('author', setJson(`failed ${tag}`, ['core/verse']));
+    const { context, page } = await editorAs(browser, 'author2');
+    let blocked = 0;
+    try {
+      await recordMessages(page);
+      await page.route((url) => isSetsRequest(url.href), (route) => {
+        blocked++;
+        return route.abort();
+      });
+      // The pins equal the shared set, but the list never comes: the rail
+      // cannot know that, so it keeps the pins and gives the hint.
+      await openPostWith(page, {
+        'toolrail-quick-slots': JSON.stringify(['core/verse']),
+        'toolrail-slot-configs': JSON.stringify({ Layout: ['core/quote', 'core/separator'] }),
+        [MAP_KEY]: JSON.stringify({ post: { own: 'Layout' } }),
+      });
+      await expect.poll(() => said(page), POST_TYPE_SET_WAIT).toContain('Posts use the set "Layout". Load it from Saved sets.');
+      expect(await railPins(page, 'toolrail-rail')).toEqual(['pin:core/verse']);
+
+      // A shared entry: nothing loads, nothing is said, and Toolbar
+      // settings does not call it gone, because the list was not read.
+      const before = blocked;
+      await openPostWith(page, {
+        'toolrail-slot-configs': JSON.stringify({ Basic: DEFAULT_PINS }),
+        [MAP_KEY]: JSON.stringify({ post: { shared: String(id) } }),
+      });
+      await expect.poll(() => blocked).toBeGreaterThan(before);
+      await page.locator('#toolrail-rail [data-tool="settings"]').click();
+      await expect.poll(() => blocked).toBeGreaterThan(before + 1);
+      await expect(page.locator('#toolrail-settings-stale-head')).toHaveCount(0);
+      expect(await railPins(page, 'toolrail-rail')).toEqual(DEFAULT_PINS.map((n) => 'pin:' + n));
+      expect((await said(page)).filter((text) => text.indexOf('the set') !== -1)).toEqual([]);
+    } finally {
+      await page.unrouteAll({ behavior: 'ignoreErrors' });
+      await context.close();
+      await unshareAll('author');
+    }
+  });
+
+  test('a shared set that is no longer shared changes nothing, and Toolbar settings lists it with Remove (#94)', async ({ browser }) => {
+    test.slow();
+    const id = await shareAs('author', setJson(`withdrawn ${tag}`, ['core/quote']));
+    await unshareAll('author');
+    const { context, page } = await editorAs(browser, 'author2');
+    try {
+      await recordMessages(page);
+      const listed = page.waitForResponse((r) => isSetsRequest(r.url()) && r.request().method() === 'GET', { timeout: 15000 });
+      await openPostWith(page, {
+        'toolrail-slot-configs': JSON.stringify({ Basic: DEFAULT_PINS }),
+        [MAP_KEY]: JSON.stringify({ post: { shared: String(id) } }),
+      });
+      expect((await listed).status()).toBe(200);
+      await page.locator('#toolrail-rail [data-tool="settings"]').click();
+      const stale = page.locator('.toolrail-settings-stale');
+      await expect(stale.locator('#toolrail-settings-stale-head')).toHaveText('Post types whose set is gone');
+      await expect(stale.locator('.toolrail-settings-posttyperow')).toHaveText(/Posts: a shared set that is no longer shared/);
+      expect(await railPins(page, 'toolrail-rail')).toEqual(DEFAULT_PINS.map((n) => 'pin:' + n));
+      expect((await said(page)).filter((text) => text.indexOf('the set') !== -1)).toEqual([]);
+
+      const remove = stale.locator('.toolrail-settings-posttyperemove');
+      await expect(remove).toHaveAccessibleName('Remove the missing set from Posts');
+      await remove.click();
+      await expect(page.locator('#toolrail-settings-status')).toHaveText('Posts no longer use a set.');
+      await expect(page.locator('.toolrail-settings-stale')).toHaveCount(0);
+      await expect(page.locator('#toolrail-settings-setname')).toBeFocused();
+      await waitForSavedPref(page, MAP_KEY, (v) => v === '{}');
+    } finally {
+      await context.close();
+    }
+  });
 });

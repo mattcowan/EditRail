@@ -102,6 +102,10 @@
   var saveConfig = T.saveConfig;
   var loadConfig = T.loadConfig;
   var deleteConfig = T.deleteConfig;
+  var postTypeName = T.postTypeName;
+  var whenPostTypeName = T.whenPostTypeName;
+  var postTypesUsing = T.postTypesUsing;
+  var setPostTypeSet = T.setPostTypeSet;
   var configLoadedMessage = T.configLoadedMessage;
   var toolbarShownMessage = T.toolbarShownMessage;
   var isSetSlotName = T.isSetSlotName;
@@ -109,6 +113,7 @@
   var ownSharedCopy = T.ownSharedCopy;
   var listedSharedSets = T.listedSharedSets;
   var ownSetShareControls = T.ownSetShareControls;
+  var setRowSelector = T.setRowSelector;
   var buildSharedSetRow = T.buildSharedSetRow;
   var PATTERN_SLOT_PREFIX = T.PATTERN_SLOT_PREFIX;
   var isPatternSlot = T.isPatternSlot;
@@ -1840,6 +1845,161 @@
     return group;
   }
 
+  /**
+   * One row of a post type list (#94): a line of text about the post
+   * type and a Remove button that deletes its entry. The post type's
+   * name can still be on its way from the server (a post type other than
+   * the open item's): the row shows the slug until then, and the name
+   * replaces it in place when it comes, so the dialog is never rebuilt
+   * under the author for a label.
+   *
+   * @param {string}   type     Post type slug.
+   * @param {Function} words    Takes the post type's name; returns
+   *                            {text, removeName, removed}: the row's
+   *                            text, the Remove button's accessible name
+   *                            (it starts with "Remove"), and the status
+   *                            line after a Remove.
+   * @param {string[]} focusTo  Focus candidates after a Remove (the row
+   *                            itself is gone then).
+   * @return {HTMLElement} The list item.
+   */
+  function buildPostTypeRow(type, words, focusTo) {
+    var row = settingsRow('li', 'toolrail-settings-posttyperow');
+    row.dataset.postType = type;
+    var text = settingsRow('span', 'toolrail-settings-posttypename');
+    var remove = settingsButton(__('Remove', 'editrail'), function () {
+      setPostTypeSet(type, null);
+      T.settingsStatus = words(postTypeName(type).name).removed;
+      refreshSettings(focusTo);
+    }, 'toolrail-settings-posttyperemove');
+    var paint = function (typeName) {
+      var w = words(typeName);
+      text.textContent = w.text;
+      remove.setAttribute('aria-label', w.removeName);
+    };
+    var now = postTypeName(type);
+    paint(now.name);
+    if (!now.resolved) {
+      whenPostTypeName(type, function (typeName) {
+        if (row.isConnected) {
+          paint(typeName);
+        }
+      });
+    }
+    row.appendChild(text);
+    row.appendChild(remove);
+    return row;
+  }
+
+  /**
+   * The post types that use one set, own or shared, as a list for that
+   * set's row in Toolbar settings: "Used for Pages" and Remove for each.
+   * The choice itself is made in the Saved sets menu, where the open
+   * item's post type is known.
+   *
+   * @param {Object} entry      {own: name} or {shared: id}: the set.
+   * @param {string} setLabel   The set's name as the menu shows it.
+   * @param {string} rowPrefix  A selector prefix (with a trailing space)
+   *                            for the set's row, for the focus after a
+   *                            Remove.
+   * @param {string} loadButton The selector of the row's Load button:
+   *                            focus goes there when no Remove is left.
+   * @return {HTMLElement|null} The list, or null when no post type uses
+   *                            the set.
+   */
+  function buildPostTypeList(entry, setLabel, rowPrefix, loadButton) {
+    var types = postTypesUsing(entry);
+    if (!types.length) {
+      return null;
+    }
+    var list = settingsRow('ul', 'toolrail-settings-posttypes');
+    list.setAttribute('aria-label', sprintf(
+      /* translators: %s: set name as the Saved sets menu shows it. */
+      __('Post types that use the set %s', 'editrail'),
+      setLabel
+    ));
+    var focusTo = [rowPrefix + '.toolrail-settings-posttyperemove', rowPrefix + loadButton];
+    types.forEach(function (type) {
+      list.appendChild(buildPostTypeRow(type, function (typeName) {
+        return {
+          text: sprintf(
+            /* translators: %s: post type plural name, such as "Pages". */
+            __('Used for %s', 'editrail'),
+            typeName
+          ),
+          removeName: sprintf(
+            /* translators: 1: set name as the Saved sets menu shows it, 2: post type plural name, such as "Pages". */
+            __('Remove the set %1$s from %2$s', 'editrail'),
+            setLabel,
+            typeName
+          ),
+          removed: sprintf(
+            /* translators: 1: post type plural name, such as "Pages", 2: set name as the Saved sets menu shows it. */
+            __('%1$s no longer use the set "%2$s".', 'editrail'),
+            typeName,
+            setLabel
+          )
+        };
+      }, focusTo));
+    });
+    return list;
+  }
+
+  /**
+   * The post types whose set is gone (stalePostTypeEntries): a shared set
+   * that is no longer shared, or an own set that no longer exists. Such
+   * an entry changes nothing, and the author cannot reach it from the
+   * Saved sets menu, which lists only sets that exist; this list, with
+   * Remove, is where it can be removed.
+   *
+   * @return {HTMLElement|null} A heading and a list, or null when there is
+   *                            no such entry.
+   */
+  function buildStalePostTypeList() {
+    var stale = T.stalePostTypeEntries();
+    if (!stale.length) {
+      return null;
+    }
+    var group = settingsRow('div', 'toolrail-settings-stale');
+    var head = settingsRow('h4', 'toolrail-settings-label');
+    head.id = 'toolrail-settings-stale-head';
+    head.textContent = __('Post types whose set is gone', 'editrail');
+    group.appendChild(head);
+    var list = settingsRow('ul', 'toolrail-settings-posttypes');
+    list.setAttribute('aria-labelledby', 'toolrail-settings-stale-head');
+    var focusTo = ['.toolrail-settings-stale .toolrail-settings-posttyperemove', '#toolrail-settings-setname'];
+    stale.forEach(function (item) {
+      list.appendChild(buildPostTypeRow(item.type, function (typeName) {
+        return {
+          text: item.entry.shared
+            ? sprintf(
+              /* translators: %s: post type plural name, such as "Pages". */
+              __('%s: a shared set that is no longer shared', 'editrail'),
+              typeName
+            )
+            : sprintf(
+              /* translators: 1: post type plural name, such as "Pages", 2: set name. */
+              __('%1$s: the set "%2$s", which no longer exists', 'editrail'),
+              typeName,
+              item.entry.own
+            ),
+          removeName: sprintf(
+            /* translators: %s: post type plural name, such as "Pages". */
+            __('Remove the missing set from %s', 'editrail'),
+            typeName
+          ),
+          removed: sprintf(
+            /* translators: %s: post type plural name, such as "Pages". */
+            __('%s no longer use a set.', 'editrail'),
+            typeName
+          )
+        };
+      }, focusTo));
+    });
+    group.appendChild(list);
+    return group;
+  }
+
   function buildSettingsContent(node, searchValue) {
     var head = settingsRow('div', 'toolrail-settings-head');
     var title = settingsRow('h2', 'toolrail-settings-title');
@@ -2334,6 +2494,14 @@
         }, 'toolrail-settings-delset');
         del.setAttribute('aria-label', sprintf(__('Delete the set %s', 'editrail'), cfg));
         li.appendChild(del);
+        // The post types that use this set (#94), each with Remove. The
+        // choice itself is made in the Saved sets menu, where the open
+        // item's post type is known.
+        var typeList = buildPostTypeList({ own: cfg }, cfg, setRowSelector(cfg), '.toolrail-settings-load');
+        if (typeList) {
+          li.classList.add('toolrail-settings-wraprow');
+          li.appendChild(typeList);
+        }
         li.dataset.config = cfg;
         setList.appendChild(li);
       });
@@ -2362,6 +2530,14 @@
         sharedList.appendChild(buildSharedSetRow(item, neighbors, tb));
       });
       node.appendChild(sharedList);
+    }
+
+    // --- Post types whose set is gone (#94): last in the sets part, right
+    // under the lists the author maps from, so a stale entry is found where
+    // the working ones are. Absent when there is none.
+    var stale = buildStalePostTypeList();
+    if (stale) {
+      node.appendChild(stale);
     }
 
     // --- Import ---
@@ -2814,6 +2990,8 @@
         body: [
           __('Save the current pinned arrangement as a named set in Toolbar settings, and load a set to switch arrangements.', 'editrail'),
           __('When you have a saved set, the Saved sets button on the toolbar opens a list of your sets. Choose a set to load it. A check mark shows the set that matches the toolbar now. You can hide the button in Toolbar settings.', 'editrail'),
+          // #94.
+          __('Under each set in the list, your own sets and the shared sets, "Use for Pages" (with the type of the item you edit) makes the editor load that set when you open an item of that type. It loads only when the toolbar matches a saved or shared set, so tools that you did not save stay. Toolbar settings shows the types that use each set, with Remove, and the types whose set is gone.', 'editrail'),
           __('Export a set as a small JSON file and import it on another site. Blocks the site does not have stay in the set and appear when their plugin or theme is active.', 'editrail'),
           // #98. Says "if you can share", because a Contributor cannot.
           __('Share a set with the other users of this site with Share beside the set in Toolbar settings, if your role can publish posts. Sets that other users share show under "Shared sets" and in the Saved sets list, with the name of the user who shared them. A load changes only your own toolbar.', 'editrail')
@@ -2908,6 +3086,7 @@
 
   // Shared with the other files of the rail (see editor-rail-core.js).
   T.settingsNode = settingsNode;
+  T.buildPostTypeList = buildPostTypeList;
   T.settingsToolbar = settingsToolbar;
   T.placeOpenDialogs = placeOpenDialogs;
   T.gearButton = gearButton;

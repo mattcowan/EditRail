@@ -205,6 +205,7 @@
   var loadConfig = T.loadConfig;
   var deleteConfig = T.deleteConfig;
   var reconcileSetsButton = T.reconcileSetsButton;
+  var checkPostTypeSet = T.checkPostTypeSet;
   var refreshSharedSets = T.refreshSharedSets;
   var allPatterns = T.allPatterns;
   var watchPatternCatalog = T.watchPatternCatalog;
@@ -669,6 +670,10 @@
    * me" for extensions) — never on an ordinary dispatch. The
    * localStorage-fallback browser has nothing to wait for and is settled
    * at once, so an extension awaiting `ready` is never left hanging.
+   *
+   * Each dispatch also gives the post type's saved set (#94) its chance
+   * to load, after any repair: checkPostTypeSet() runs once per page and
+   * costs one read while it waits for a map that the attach can bring.
    */
   function watchPersistenceAttach() {
     if (!wp.data || typeof wp.data.subscribe !== 'function' || !prefsSelect()) {
@@ -700,6 +705,9 @@
         } finally {
           repairing = false;
         }
+        // The same attach can bring the post type map (#94). The check
+        // costs one read when the map did not change, and runs once.
+        checkPostTypeSet();
         return;
       }
       repairing = true;
@@ -725,6 +733,8 @@
       if (liftsComplete()) {
         markPrefsReady();
       }
+      // After the repair, so the check compares the account's real pins.
+      checkPostTypeSet();
     }, 'core/preferences');
 
     // Evaluate readiness ONCE up front as well. wp.data.subscribe only
@@ -762,6 +772,10 @@
     watchPersistenceAttach();
     registerPinMenuItem();
     start();
+    // The saved set for this post type (#94), now that the main toolbar
+    // is built. On a fresh account core's attach can still replace the
+    // store after this; the watcher above runs the check again then.
+    checkPostTypeSet();
     watchPatternCatalog();
     // The shared sets (#98), once per page. Not awaited: the rail is up
     // without them, and a failed request leaves it as it is.

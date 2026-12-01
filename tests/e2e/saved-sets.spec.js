@@ -6,7 +6,10 @@
  * Runs on post-new.php and NEVER saves a post; helpers.js has the rule.
  */
 const path = require('path');
-const { test, expect, AUTH, openNewPost, getPref } = require('./helpers');
+const {
+  test, expect, AUTH, openNewPost, getPref, waitForSavedPref, liveText, recordMessages, said, openNewItem,
+} = require('./helpers');
+const { setRailScope, BASELINE } = require('./prefs-account');
 
 test.use({ storageState: AUTH });
 
@@ -247,6 +250,277 @@ test.describe('saved sets button (#93)', () => {
     );
     await expect(setsBtn).toBeVisible();
   });
+});
+
+test.describe('a saved set for each post type (#94)', () => {
+  // Each test loads the editor three times (openNewPost, the account
+  // write, the item under test), and a new page can wait for core's
+  // pattern chooser. Firefox and WebKit on the slow harness need more
+  // than the default 30 s.
+  test.describe.configure({ timeout: 60000 });
+
+  const DEFAULT_PINS = JSON.parse(BASELINE['toolrail-quick-slots']);
+  const LAYOUT = ['core/quote', 'core/separator'];
+  const MAP_KEY = 'toolrail-post-type-sets';
+
+  /**
+   * The account state for these tests: BASELINE pins, a set "Basic" equal
+   * to them, a set "Layout", and the given extra keys. Written on the
+   * server and confirmed there (setRailScope), so the next navigation
+   * boots on it.
+   */
+  async function seedSets(page, extra) {
+    await setRailScope(page, {
+      ...BASELINE,
+      'toolrail-slot-configs': JSON.stringify({ Basic: DEFAULT_PINS, Layout: LAYOUT }),
+      ...extra,
+    });
+  }
+
+  /** The main toolbar's pinned slots, as rendered. */
+  function renderedPins(page) {
+    return page.locator('#toolrail-rail [data-tool^="pin:"]').evaluateAll(
+      (nodes) => nodes.map((n) => n.dataset.tool.slice(4))
+    );
+  }
+
+  test('a page loads the set for pages when the pins match a saved set; a post does not', async ({ page }) => {
+    await recordMessages(page);
+    await openNewPost(page);
+    await seedSets(page, { [MAP_KEY]: JSON.stringify({ page: { own: 'Layout' } }) });
+
+    // A post has no set: nothing changes, and nothing is said.
+    await openNewItem(page, 'post');
+    await expect.poll(() => renderedPins(page)).toEqual(DEFAULT_PINS);
+    expect((await said(page)).filter((text) => text.indexOf('the set') !== -1)).toEqual([]);
+
+    // A page: the pins match "Basic", so "Layout" loads and is announced,
+    // and shown once. Core's "Choose a pattern" dialog, when this site
+    // shows one, adds one repeat after it closes (tests below).
+    const { chooser } = await openNewItem(page, 'page');
+    await expect.poll(() => renderedPins(page)).toEqual(LAYOUT);
+    const message = 'Loaded the set "Layout" for Pages.';
+    await expect.poll(() => said(page)).toContain('snackbar: ' + message);
+    await expect.poll(async () => (await said(page)).filter((text) => text === message).length).toBe(chooser ? 2 : 1);
+    expect((await said(page)).filter((text) => text === 'snackbar: ' + message)).toHaveLength(1);
+    await waitForSavedPref(page, 'toolrail-quick-slots', (v) => v === JSON.stringify(LAYOUT));
+  });
+
+  test('the message is spoken again once core\'s "Choose a pattern" dialog closes', async ({ page }) => {
+    await recordMessages(page);
+    await openNewPost(page);
+    await seedSets(page, { [MAP_KEY]: JSON.stringify({ page: { own: 'Layout' } }) });
+
+    const { chooser } = await openNewItem(page, 'page', { keepChooser: true });
+    test.skip(!chooser, 'The theme of this site has no starter patterns for pages, so core shows no dialog.');
+    const message = 'Loaded the set "Layout" for Pages.';
+    await expect.poll(() => renderedPins(page)).toEqual(LAYOUT);
+    const count = async () => (await said(page)).filter((text) => text === message).length;
+    // Once while the dialog is open (where a screen reader can miss it) …
+    await expect.poll(count).toBe(1);
+    const dialog = page.getByRole('dialog', { name: 'Choose a pattern' });
+    await expect(dialog).toBeVisible();
+    // … and once more when it closes, by Escape here.
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    await expect.poll(count).toBe(2);
+  });
+
+  test('with no "Choose a pattern" dialog the message is spoken once', async ({ page }) => {
+    await recordMessages(page);
+    await openNewPost(page);
+    await seedSets(page, { [MAP_KEY]: JSON.stringify({ post: { own: 'Layout' } }) });
+
+    await openNewItem(page, 'post');
+    await expect.poll(() => renderedPins(page)).toEqual(LAYOUT);
+    const message = 'Loaded the set "Layout" for Posts.';
+    await expect.poll(() => said(page)).toContain(message);
+    // The rail stops watching for the dialog 1 s after the block patterns
+    // have loaded (START_DIALOG_GRACE_MS). Wait past that, then count.
+    await page.waitForFunction(() => window.wp.data.select('core').hasFinishedResolution('getBlockPatterns', []), null, { timeout: 15000 });
+    await page.waitForTimeout(1500);
+    expect(await page.locator('.editor-start-page-options__modal').count()).toBe(0);
+    expect((await said(page)).filter((text) => text === message)).toEqual([message]);
+  });
+
+  test('unsaved pins on a page are kept, and the author is told about the set', async ({ page }) => {
+    await recordMessages(page);
+    await openNewPost(page);
+    await seedSets(page, {
+      'toolrail-quick-slots': JSON.stringify(['core/quote']),
+      [MAP_KEY]: JSON.stringify({ page: { own: 'Layout' } }),
+    });
+
+    await openNewItem(page, 'page');
+    const message = 'Pages use the set "Layout". Load it from Saved sets.';
+    await expect.poll(() => said(page)).toContain('snackbar: ' + message);
+    expect(await said(page)).toContain(message);
+    expect(await renderedPins(page)).toEqual(['core/quote']);
+    expect(await getPref(page, 'toolrail-quick-slots')).toBe(JSON.stringify(['core/quote']));
+  });
+
+  test('loads after a late preferences attach on a fresh browser', async ({ page }) => {
+    await recordMessages(page);
+    await openNewPost(page);
+    await seedSets(page, { [MAP_KEY]: JSON.stringify({ page: { own: 'Layout' } }) });
+
+    // A fresh account's path through core: no preloaded preferences and
+    // no local copy, so core's persistence layer reads the account over
+    // REST and then replaces the whole store, after the rail has booted.
+    // The page HTML is changed to preload nothing, the local copy is
+    // removed before core's scripts run, and the REST read is held back.
+    await page.addInitScript(() => {
+      Object.keys(window.localStorage).forEach((key) => {
+        if (key.indexOf('WP_PREFERENCES_USER_') === 0) {
+          window.localStorage.removeItem(key);
+        }
+      });
+    });
+    await page.route((url) => url.pathname.endsWith('/post-new.php') && url.searchParams.get('post_type') === 'page', async (route) => {
+      const response = await route.fetch();
+      const html = await response.text();
+      const changed = html.replace(/var serverData = [^\n]*;/, 'var serverData = null;');
+      expect(changed).not.toBe(html);
+      await route.fulfill({ response, body: changed });
+    });
+    let attachRead = false;
+    await page.route((url) => {
+      const route = url.searchParams.get('rest_route') || url.pathname;
+      return /\/wp\/v2\/users\/me$/.test(route) && url.searchParams.get('context') === 'edit';
+    }, async (route) => {
+      if (route.request().method() !== 'GET') {
+        return route.fallback();
+      }
+      attachRead = true;
+      await new Promise((r) => setTimeout(r, 2000));
+      return route.fallback();
+    });
+
+    await openNewItem(page, 'page');
+    await expect.poll(() => renderedPins(page)).toEqual(LAYOUT);
+    expect(attachRead).toBe(true);
+    await expect.poll(() => said(page)).toContain('snackbar: Loaded the set "Layout" for Pages.');
+    await page.unrouteAll({ behavior: 'wait' });
+  });
+
+  test('the Saved sets menu maps the post type, moves it, and removes it', async ({ page }) => {
+    await openNewPost(page);
+    await seedSets(page, {});
+    await openNewItem(page, 'page');
+
+    const setsBtn = page.locator('#toolrail-rail [data-tool="saved-sets"]');
+    const menu = page.locator('.toolrail-flyout[aria-label="Saved sets"]');
+    await setsBtn.click();
+    const checks = menu.locator('[role="menuitemcheckbox"]');
+    await expect(checks).toHaveCount(2);
+    await expect(checks.first()).toHaveText('Use for Pages');
+    await expect(checks.first()).toHaveAccessibleName('Use for Pages: Basic');
+    await expect(checks.nth(1)).toHaveAccessibleName('Use for Pages: Layout');
+    await expect(menu.locator('[aria-checked="true"][role="menuitemcheckbox"]')).toHaveCount(0);
+    // Each set's check item comes right after the set.
+    expect(await menu.locator('.toolrail-flyout-item').evaluateAll(
+      (nodes) => nodes.map((n) => n.getAttribute('role') + ':' + (n.getAttribute('aria-label') || n.textContent))
+    )).toEqual([
+      'menuitemradio:Basic',
+      'menuitemcheckbox:Use for Pages: Basic',
+      'menuitemradio:Layout',
+      'menuitemcheckbox:Use for Pages: Layout',
+      'menuitem:Save the current tools as a set…',
+    ]);
+
+    await checks.nth(1).click();
+    await expect(menu).toHaveCount(0);
+    await expect(setsBtn).toBeFocused();
+    expect(JSON.parse(await getPref(page, MAP_KEY))).toEqual({ page: { own: 'Layout' } });
+    // The author's own choice never loads anything.
+    expect(await renderedPins(page)).toEqual(DEFAULT_PINS);
+    await expect.poll(() => liveText(page)).toContain('Pages now use the set "Layout".');
+
+    // By keyboard: open, go to "Basic"'s check item, press Space. One set
+    // per post type, so the mapping moves.
+    await page.keyboard.press('ArrowRight');
+    await expect(menu.locator('[role="menuitemcheckbox"][aria-checked="true"]')).toHaveAccessibleName('Use for Pages: Layout');
+    await expect(menu.locator('.toolrail-flyout-item').first()).toBeFocused();
+    await page.keyboard.press('ArrowDown');
+    await expect(menu.locator('[role="menuitemcheckbox"]').first()).toBeFocused();
+    await page.keyboard.press('Space');
+    await expect(menu).toHaveCount(0);
+    await expect(setsBtn).toBeFocused();
+    expect(JSON.parse(await getPref(page, MAP_KEY))).toEqual({ page: { own: 'Basic' } });
+
+    // Escape still closes the menu and returns focus.
+    await page.keyboard.press('ArrowRight');
+    await expect(menu).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(menu).toHaveCount(0);
+    await expect(setsBtn).toBeFocused();
+
+    // Unchecking removes the entry.
+    await setsBtn.click();
+    await menu.locator('[role="menuitemcheckbox"][aria-checked="true"]').click();
+    expect(JSON.parse(await getPref(page, MAP_KEY))).toEqual({});
+    await expect.poll(() => liveText(page)).toContain('Pages no longer use the set "Basic".');
+    await waitForSavedPref(page, MAP_KEY, (v) => v === '{}');
+  });
+
+  test('Toolbar settings lists the post types of a set; Remove and a delete clear them', async ({ page }) => {
+    await openNewPost(page);
+    await seedSets(page, { [MAP_KEY]: JSON.stringify({ page: { own: 'Layout' }, post: { own: 'Layout' }, product: { own: 'Basic' } }) });
+    await openNewItem(page, 'post');
+
+    await page.locator('#toolrail-rail [data-tool="settings"]').click();
+    const layoutRow = page.locator('.toolrail-settings-setrow[data-config="Layout"]');
+    const types = layoutRow.locator('.toolrail-settings-posttyperow');
+    await expect(types).toHaveCount(2);
+    await expect(types.nth(0)).toContainText('Used for Pages');
+    await expect(types.nth(1)).toContainText('Used for Posts');
+    // A post type the site does not register shows its slug.
+    await expect(page.locator('.toolrail-settings-setrow[data-config="Basic"] .toolrail-settings-posttyperow')).toContainText('Used for product');
+    await expect(types.nth(0).locator('button')).toHaveAccessibleName('Remove the set Layout from Pages');
+
+    await types.nth(0).locator('button').click();
+    await expect(types).toHaveCount(1);
+    await expect(page.locator('#toolrail-settings-status')).toHaveText('Pages no longer use the set "Layout".');
+    // Focus stays in the set's row.
+    await expect(types.nth(0).locator('button')).toBeFocused();
+    expect(JSON.parse(await getPref(page, MAP_KEY))).toEqual({ post: { own: 'Layout' }, product: { own: 'Basic' } });
+
+    // Deleting the set returns its post types to "no set", in the
+    // account too. The other set's entry stays.
+    await layoutRow.locator('.toolrail-settings-delset').click();
+    await expect(layoutRow).toHaveCount(0);
+    await waitForSavedPref(page, MAP_KEY, (v) => v === JSON.stringify({ product: { own: 'Basic' } }));
+  });
+
+  for (const [label, value] of [
+    ['an unknown set name', JSON.stringify({ page: { own: 'No such set' } })],
+    ['a plain string', JSON.stringify({ page: 'Layout' })],
+    ['an empty name', JSON.stringify({ page: { own: '' } })],
+    ['a shared ID that is not a string', JSON.stringify({ page: { shared: 5 } })],
+    ['a shared ID that is not digits', JSON.stringify({ page: { shared: 'abc' } })],
+    ['an unknown shape', JSON.stringify({ page: { own: 'Layout', shared: '5' } })],
+    ['a number', JSON.stringify({ page: 5 })],
+    ['JSON that is not an object', JSON.stringify(['page', 'Layout'])],
+    ['text that is not JSON', 'not json {{{'],
+  ]) {
+    test(`a bad entry (${label}) does not stop the editor or change the pins`, async ({ page }) => {
+      const errors = [];
+      page.on('pageerror', (e) => errors.push(e.message));
+      await recordMessages(page);
+      await openNewPost(page);
+      await seedSets(page, { [MAP_KEY]: value });
+
+      await openNewItem(page, 'page');
+      await expect(page.locator('#toolrail-rail [data-tool="saved-sets"]')).toBeVisible();
+      expect(await renderedPins(page)).toEqual(DEFAULT_PINS);
+      expect((await said(page)).filter((text) => text.indexOf('the set') !== -1)).toEqual([]);
+      // The menu still opens, with nothing checked for Pages.
+      await page.locator('#toolrail-rail [data-tool="saved-sets"]').click();
+      await expect(page.locator('.toolrail-flyout [role="menuitemcheckbox"]')).toHaveCount(2);
+      await expect(page.locator('.toolrail-flyout [role="menuitemcheckbox"][aria-checked="true"]')).toHaveCount(0);
+      expect(errors).toEqual([]);
+    });
+  }
 });
 
 /**
