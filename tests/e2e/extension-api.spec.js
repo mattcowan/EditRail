@@ -10,6 +10,7 @@ const {
   expect,
   AUTH,
   openNewPost,
+  waitForCanvas,
   clickBelowContent,
   getPref,
   blockNames,
@@ -232,6 +233,8 @@ test.describe('extension hooks', () => {
 
   test('getCanvasGeometry tracks the canvas frame in edit and overview modes', async ({ page }) => {
     await openNewPost(page);
+    // The reads below need the canvas iframe, which can load after openNewPost (#121, #145).
+    await waitForCanvas(page);
 
     const edit = await page.evaluate(() => {
       const g = window.toolrail.getCanvasGeometry();

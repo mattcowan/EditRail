@@ -6,7 +6,7 @@
  *
  * Runs on post-new.php and NEVER saves a post; helpers.js has the rule.
  */
-const { test, expect, AUTH, openNewPost, canvas, getPref, liveText } = require('./helpers');
+const { test, expect, AUTH, openNewPost, canvas, waitForCanvas, getPref, liveText } = require('./helpers');
 
 test.use({ storageState: AUTH });
 
@@ -274,6 +274,8 @@ test.describe('QA 2026-09-11 follow-ups (1.0.2)', () => {
     const gear = page.locator('#toolrail-rail [data-tool="settings"]');
     await gear.click();
     await expect(page.locator('.toolrail-settings')).toBeVisible();
+    // The clicks below go to the canvas, which can load after openNewPost (#121, #145).
+    await waitForCanvas(page);
     await canvas(page).locator('body').click({ position: { x: 700, y: 300 } });
     await expect(page.locator('.toolrail-settings')).toHaveCount(0);
     await expect(gear).toHaveAttribute('aria-expanded', 'false');
@@ -376,6 +378,8 @@ test.describe('review 2026-09-13 follow-ups (1.0.2)', () => {
       await expect(page.locator('.toolrail-help')).toHaveCount(0);
       await page.locator('#toolrail-rail [data-tool="help"]').click();
       await expect(page.locator('.toolrail-help')).toBeVisible();
+      // The round trip made a new canvas document; click it only once it is ready (#145).
+      await waitForCanvas(page);
       await canvas(page).locator('body').click({ position: { x: 700, y: 300 } });
       await expect(page.locator('.toolrail-help')).toHaveCount(0);
     } finally {

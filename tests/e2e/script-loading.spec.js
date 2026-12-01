@@ -15,7 +15,7 @@
  * It does not use openNewPost(): that helper waits for the rail, and here
  * there is none.
  */
-const { test, expect, AUTH, openNewPost, waitForSavedPref, clickBelowContent, blockNames } = require('./helpers');
+const { test, expect, AUTH, openNewPost, waitForCanvas, waitForSavedPref, clickBelowContent, blockNames } = require('./helpers');
 
 test.use({ storageState: AUTH });
 
@@ -57,7 +57,12 @@ test.describe('script loading (#102)', () => {
       });
 
       await page.goto('/wp-admin/post-new.php');
+      // The editor loaded without the rail: the canvas has its block list.
+      // Only the plain wait: `{ armed: true }` needs the rail (#145).
+      await waitForCanvas(page);
       const canvas = page.frameLocator('iframe[name="editor-canvas"]');
+      // The wait proves the block list exists; this keeps the test's own
+      // check that it is visible (PR #157 review).
       await expect(canvas.locator('.is-root-container')).toBeVisible({ timeout: 20000 });
       expect(aborted, `${file} was requested and stopped`).toBeGreaterThan(0);
 
@@ -135,6 +140,10 @@ test.describe('script loading (#102)', () => {
     page.on('pageerror', (error) => pageErrors.push(error.message));
     await page.route('**/assets/editor-rail.js*', (route) => route.abort());
     await page.goto('/wp-admin/post-new.php');
+    // The editor loaded without the rail. Only the plain wait: `{ armed: true }` needs the rail (#145).
+    await waitForCanvas(page);
+    // The wait proves the block list exists; this keeps the test's own
+    // check that it is visible (PR #157 review).
     await expect(page.frameLocator('iframe[name="editor-canvas"]').locator('.is-root-container')).toBeVisible({ timeout: 20000 });
     await expect(page.locator('#toolrail-region')).toHaveCount(0);
 
