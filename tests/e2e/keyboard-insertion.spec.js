@@ -99,9 +99,11 @@ test.describe('keyboard insertion (#37)', () => {
 
     // Core moves focus into the new block, inside the canvas iframe. The
     // same key there inserts after it, and a plain press disarms.
-    await expect.poll(() => page.evaluate(() => document.activeElement && document.activeElement.name)).toBe('editor-canvas');
-    // A key in a canvas document the rail has not bound reaches only core (#142).
+    // A key in a canvas document the rail has not bound reaches only core
+    // (#142). The wait comes first, so the focus check below is the last
+    // read before the key press.
     await waitForCanvas(page, { armed: true });
+    await expect.poll(() => page.evaluate(() => document.activeElement && document.activeElement.name)).toBe('editor-canvas');
     await page.keyboard.press('Control+Enter');
     await expect.poll(async () => await blockNames(page)).toEqual(['core/paragraph', 'core/heading', 'core/heading', 'core/paragraph']);
     await expect(page.locator('#toolrail-rail [data-tool="select"]')).toHaveAttribute('aria-pressed', 'true');

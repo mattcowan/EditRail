@@ -629,11 +629,11 @@ async function openSettingsSidebar(page) {
  *
  * It waits for the canvas first (#145). The frame locator below waits for
  * a body only, so on a canvas that is still loading it measured no blocks
- * and clicked too high. Every caller arms a tool before the click, and
- * then the click IS the insert, which only a canvas document the rail has
- * bound can see (#83, #142). So with a tool armed it waits with
- * `{ armed: true }`, and a caller does not need its own wait. A caller
- * that already waited pays two page.evaluate() calls.
+ * and clicked too high. With a tool armed, the click IS the insert, which
+ * only a canvas document the rail has bound can see (#83, #142), so it
+ * waits with `{ armed: true }` and a caller does not need its own wait.
+ * With Select active (no caller does this today) it takes the plain wait.
+ * A caller that already waited pays two page.evaluate() calls.
  */
 async function clickBelowContent(page, opts) {
   const gap = (opts && opts.gap) || 80;
