@@ -61,6 +61,9 @@ test.describe('script loading (#102)', () => {
       // Only the plain wait: `{ armed: true }` needs the rail (#145).
       await waitForCanvas(page);
       const canvas = page.frameLocator('iframe[name="editor-canvas"]');
+      // The wait proves the block list exists; this keeps the test's own
+      // check that it is visible (PR #157 review).
+      await expect(canvas.locator('.is-root-container')).toBeVisible({ timeout: 20000 });
       expect(aborted, `${file} was requested and stopped`).toBeGreaterThan(0);
 
       // No rail, and no public API: a provider's script then sees what it
@@ -139,6 +142,9 @@ test.describe('script loading (#102)', () => {
     await page.goto('/wp-admin/post-new.php');
     // The editor loaded without the rail. Only the plain wait: `{ armed: true }` needs the rail (#145).
     await waitForCanvas(page);
+    // The wait proves the block list exists; this keeps the test's own
+    // check that it is visible (PR #157 review).
+    await expect(page.frameLocator('iframe[name="editor-canvas"]').locator('.is-root-container')).toBeVisible({ timeout: 20000 });
     await expect(page.locator('#toolrail-region')).toHaveCount(0);
 
     await page.evaluate(() => window.wp.data.dispatch('core/interface').enableComplementaryArea('core', 'edit-post/document'));
