@@ -1,0 +1,130 @@
+# Compatibility run: the e2e suite on WordPress nightly with the latest
+# Gutenberg plugin (#160).
+#
+# The pull request tests (ci.yml) use the latest stable WordPress only. This
+# run tests EditRail against what comes next: WordPress nightly, and the
+# Gutenberg plugin, which loads React 19 by default since Gutenberg 24.2
+# (WordPress/gutenberg#83784) while core still ships React 18. A break there
+# shows on the sites of authors who run Gutenberg first.
+#
+# - Once a week (Mondays 05:23 UTC: scheduled runs on the hour start late),
+#   and from Actions -> Compatibility -> Run workflow.
+# - Not on pull requests, so it can never block a merge. The one exception is
+#   a pull request that changes this file, so a change here is proved before
+#   it merges.
+# - The same 3 browsers x 3 shards as ci.yml.
+# - A failed scheduled run sends GitHub's failure email to the person who last
+#   changed the cron line below. A manual run notifies the person who started
+#   it. Nothing is posted to the repository.
+# - GitHub turns off a scheduled workflow in a public repository after 60 days
+#   with no activity in the repository. Turn it on again in the Actions tab.
+name: Compatibility
+
+on:
+  schedule:
+    - cron: '23 5 * * 1'
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/compat.yml
+
+# Same rule as ci.yml: a new push to a pull request cancels the run it
+# replaces; every other run gets a group of its own.
+concurrency:
+  group: compat-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+# Read-only token: nothing here writes to the repository, and the jobs run
+# third-party lifecycle scripts (npm ci, Playwright, wp-env).
+permissions:
+  contents: read
+
+jobs:
+  e2e-nightly:
+    name: Nightly + Gutenberg (${{ matrix.browser }} ${{ matrix.shard }}/3)
+    runs-on: ubuntu-latest
+    # The sum of the step limits below, plus 5 minutes for the short steps,
+    # as in ci.yml (#81).
+    timeout-minutes: 80
+    strategy:
+      # Finish every shard, so one red job shows all of its failures and the
+      # other browsers still report.
+      fail-fast: false
+      matrix:
+        browser: [chromium, firefox, webkit]
+        # Keep the 3 in --shard below and in the job name in step.
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+      # From the lockfile, the same packages as ci.yml, including
+      # @wordpress/env. Only WordPress and Gutenberg are new in this run, so a
+      # failure points at them, and no tool version runs here that a
+      # dependency review has not read.
+      - run: npm ci
+      # The same system package cache as ci.yml (#81).
+      - name: Restore the cached system packages
+        id: apt-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        timeout-minutes: 5
+        continue-on-error: true
+        with:
+          path: ~/apt-debs
+          # No cache has this exact key: restore-keys takes the newest.
+          key: apt-debs-${{ matrix.browser }}-
+          restore-keys: apt-debs-${{ matrix.browser }}-
+      - name: Check the cached system packages and give them to apt
+        if: steps.apt-cache.outputs.cache-matched-key != ''
+        run: bash scripts/apt-debs.sh place ~/apt-debs
+        timeout-minutes: 5
+        continue-on-error: true
+      - run: npx playwright install --with-deps ${{ matrix.browser }}
+        timeout-minutes: 30
+      # .wp-env.json maps this checkout in as the plugin. The override, for
+      # this run only, replaces core with the nightly build and adds the
+      # latest Gutenberg release. It is in .gitignore.
+      - name: Point wp-env at WordPress nightly and the latest Gutenberg
+        run: |
+          cat > .wp-env.override.json <<'JSON'
+          {
+            "core": "https://wordpress.org/nightly-builds/wordpress-latest.zip",
+            "plugins": [ ".", "https://downloads.wordpress.org/plugin/gutenberg.zip" ]
+          }
+          JSON
+      - run: npx wp-env start
+        timeout-minutes: 10
+      # The only record of which nightly and which Gutenberg this run tested.
+      - name: WordPress and plugin versions
+        run: |
+          npx wp-env run cli wp core version -- --extra
+          npx wp-env run cli wp plugin list
+        timeout-minutes: 5
+      # --max-failures stops a shard early when the new WordPress breaks
+      # everything: with retries 0 and 30 s per test, a shard of failures
+      # would reach the step limit before Playwright writes its report.
+      # The step limit is under the job limit, so the steps below still run.
+      - run: npm run test:e2e -- --shard=${{ matrix.shard }}/3 --fully-parallel --max-failures=10
+        timeout-minutes: 25
+        env:
+          TOOLRAIL_URL: http://localhost:8888
+          TOOLRAIL_ADMIN_USER: admin
+          TOOLRAIL_ADMIN_PASS: password
+          TOOLRAIL_BROWSERS: ${{ matrix.browser }}
+      - name: Upload Playwright output on failure
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: compat-output-${{ matrix.browser }}-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            playwright-report
+            test-results
+          retention-days: 14
+      - name: wp-env logs on failure
+        if: failure()
+        run: npx wp-env logs --no-watch
+        timeout-minutes: 5
