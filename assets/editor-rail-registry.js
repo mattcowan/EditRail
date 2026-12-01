@@ -1840,6 +1840,10 @@ var DASHICON_NAMES = [
       if (!entry || (entry.own && !resolvePostTypeEntry(entry))) {
         return;
       }
+      // Done now, before a wait for the shared sets: the look runs once per
+      // editor load, so a later preferences change cannot start a second
+      // load. decidePostTypeSet() reads the pins and the map again when the
+      // wait ends, so it never acts on stale ones.
       postTypeCheck.done = true;
       if ((entry.shared || currentConfigName() === '') && !sharedSetsSettled()) {
         whenSharedSetsSettled(function () {
