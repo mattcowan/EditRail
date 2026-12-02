@@ -1470,6 +1470,40 @@ test.describe('an armed click in an iframe-less editor (PR #126 review)', () => 
       await setMode('visual');
     }
   });
+
+  test('an Escape that disarms is canceled, also after the canvas left its iframe (#162, PR #163 review)', async ({ page }) => {
+    await openNewPost(page);
+    // The top-document Escape was bound while the canvas was an iframe. In
+    // the Code editor the canvas handlers are bound to the top document
+    // too, after it, so the top-document one disarms first. The key must
+    // still be canceled, as an Escape that disarms in the canvas is.
+    const setMode = (mode) => page.evaluate((m) => window.wp.data.dispatch('core/edit-post').switchEditorMode(m), mode);
+    try {
+      await setMode('text');
+      await expect(page.locator('iframe[name="editor-canvas"]')).toHaveCount(0, { timeout: 10000 });
+      await page.locator('#toolrail-rail [data-tool="pin:core/paragraph"]').click();
+      await expect(page.locator('#toolrail-rail [data-tool="pin:core/paragraph"]')).toHaveAttribute('aria-pressed', 'true');
+      // The rail moves its canvas handlers to the top document on a mount
+      // pass (a DOM observer, debounced), which can come after the arm.
+      // The armed class goes on the bound document, so the top document's
+      // <html> has it only when the handlers are bound there.
+      await expect(page.locator('html')).toHaveClass(/\btoolrail-armed\b/);
+      await page.evaluate(() => {
+        window.__e2eEscapeCanceled = [];
+        document.addEventListener('keydown', (e) => {
+          if (e.key === 'Escape') {
+            window.__e2eEscapeCanceled.push(e.defaultPrevented);
+          }
+        });
+      });
+      await page.locator('textarea.editor-post-text-editor').focus();
+      await page.keyboard.press('Escape');
+      await expect(page.locator('#toolrail-rail [data-tool="select"]')).toHaveAttribute('aria-pressed', 'true');
+      expect(await page.evaluate(() => window.__e2eEscapeCanceled)).toEqual([true]);
+    } finally {
+      await setMode('visual');
+    }
+  });
 });
 
 /** The inline --toolrail-* tokens of each region, by region id. */

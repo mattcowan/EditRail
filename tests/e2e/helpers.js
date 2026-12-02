@@ -554,6 +554,11 @@ function canvas(page) {
  * the current document shows that a dispatch on its body reaches the rail.
  * A block list alone does not show that.
  *
+ * Without `armed` it reads only core's editor, so a test where the rail
+ * never loads can use it too (script-loading.spec.js). On a canvas that is
+ * already ready, the first poll passes, so a second call costs one
+ * page.evaluate().
+ *
  * @param {import('@playwright/test').Page} page   A page on the editor.
  * @param {{armed?: boolean}}                [opts] `{ armed: true }` when a tool is armed.
  * @return {Promise<void>}
@@ -621,9 +626,19 @@ async function openSettingsSidebar(page) {
  * block under the default theme on wp-env (CI, 2026-08-28), where a
  * second click after an insert also hit the block just inserted.
  * `gap` is the distance below the lowest edge; `modifiers` pass through.
+ *
+ * It waits for the canvas first (#145). The frame locator below waits for
+ * a body only, so on a canvas that is still loading it measured no blocks
+ * and clicked too high. With a tool armed, the click IS the insert, which
+ * only a canvas document the rail has bound can see (#83, #142), so it
+ * waits with `{ armed: true }` and a caller does not need its own wait.
+ * With Select active (no caller does this today) it takes the plain wait.
+ * A caller that already waited pays two page.evaluate() calls.
  */
 async function clickBelowContent(page, opts) {
   const gap = (opts && opts.gap) || 80;
+  const armed = await page.evaluate(() => !!(window.toolrail && window.toolrail.getActiveTool && window.toolrail.getActiveTool() !== 'select'));
+  await waitForCanvas(page, { armed });
   const y = await canvas(page).locator('body').evaluate((body, g) => {
     let bottom = 0;
     body
