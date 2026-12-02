@@ -432,7 +432,14 @@ test.describe('section overview (R6)', () => {
     }, css);
 
     // --- Narrow: the strip cannot fit inside its own box. ---
-    await forceWidth('width: 90px !important; max-width: 90px !important;');
+    // The gap between the boxes is forced too. The strip is taller than a
+    // one-line box, so whether it reaches the NEXT box's center depends
+    // on the theme's block gap: WordPress 7.2's default theme leaves
+    // 24px, the strip then ends above that center, and "inside" was the
+    // correct answer of the rule, not a bug (#162). With an 8px gap the
+    // strip covers the next box on every theme, which is the case this
+    // half pins. The control below replaces this rule, gap included.
+    await forceWidth('width: 90px !important; max-width: 90px !important; margin-block-start: 8px !important;');
     await page.locator('#toolrail-rail [data-tool="overview"]').click();
     const ids = await page.evaluate(() =>
       window.wp.data.select('core/block-editor').getBlockOrder('')
@@ -2576,28 +2583,38 @@ test.describe('overview drag stress (grids, columns, notices)', () => {
     // dismissible notice rendered inside the content region, ABOVE the
     // visual editor — it shrinks the canvas viewport with no window
     // resize event (diagnosed on post 433, 2026-08-28).
-    await page.evaluate(() => {
+    const noticeText = 'There is an autosave of this post that is more recent than the version below.';
+    await page.evaluate((text) => {
       window.wp.data.dispatch('core/notices').createWarningNotice(
-        'There is an autosave of this post that is more recent than the version below.',
+        text,
         { id: 'toolrail-e2e-autosave', isDismissible: true }
       );
-    });
-    await expect(page.locator('.components-notice')).toBeVisible();
+    }, noticeText);
+    // The notice is found by its text, not by a class: WordPress 7.2
+    // renders editor notices with a new component, with no
+    // .components-notice (#162). On 7.1 and 7.2 (checked) the notice is
+    // the child of the dismissible notice list (.editor-notices__dismissible)
+    // that holds the text. The check is the same: the notice's own box.
+    await expect(page.locator('.editor-notices').getByText(noticeText)).toBeVisible();
 
     await page.locator('#toolrail-rail [data-tool="overview"]').click();
     await expect(page.locator('#toolrail-overview')).toBeVisible();
 
     // The overlay starts BELOW the notice — the notice stays readable
     // (and dismissible) above the mode instead of being fenced off.
-    const placed = await page.evaluate(() => {
+    const placed = await page.evaluate((text) => {
       const overlay = document.getElementById('toolrail-overview').getBoundingClientRect();
       const visual = document.querySelector('.editor-visual-editor').getBoundingClientRect();
-      const notice = document.querySelector('.components-notice').getBoundingClientRect();
+      const list = document.querySelector('.editor-notices .editor-notices__dismissible');
+      const item = list && Array.prototype.find.call(list.children, (el) => el.textContent.indexOf(text) !== -1);
+      const notice = item ? item.getBoundingClientRect() : null;
       return {
+        noticeFound: !!notice && notice.height > 0,
         overlayAtCanvas: Math.abs(overlay.top - visual.top) < 2,
-        noticeAboveOverlay: notice.bottom <= overlay.top + 2,
+        noticeAboveOverlay: !!notice && notice.bottom <= overlay.top + 2,
       };
-    });
+    }, noticeText);
+    expect(placed.noticeFound).toBe(true);
     expect(placed.overlayAtCanvas).toBe(true);
     expect(placed.noticeAboveOverlay).toBe(true);
 

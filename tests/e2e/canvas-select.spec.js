@@ -78,6 +78,23 @@ async function marginX(page, clientId) {
   return frame.x + (box.left - frame.x) / 2;
 }
 
+/**
+ * A y in the EMPTY space below the last block, in PAGE coordinates, that
+ * is still inside the visible canvas: 90px below the block when the
+ * canvas shows that much, else 12px above the canvas's bottom edge. A
+ * theme with more space above the content (WordPress 7.2's default
+ * theme) leaves less than 90px below it in the window, and a press at a
+ * fixed 90px then landed outside the canvas, where WordPress appends
+ * nothing (#162). Fails with a clear message when the canvas shows no
+ * such space, so a press is never read as "the canvas is broken".
+ */
+async function belowContentY(page, lastBox) {
+  const frame = await page.locator('iframe[name="editor-canvas"]').boundingBox();
+  const y = Math.min(lastBox.bottom + 90, frame.y + frame.height - 12);
+  expect(y - lastBox.bottom, 'the canvas shows empty space below the content').toBeGreaterThan(30);
+  return y;
+}
+
 /** Press, move in steps, and (unless told not to) release. */
 async function drag(page, from, to, opts) {
   const o = opts || {};
@@ -255,6 +272,31 @@ const countCanvasClicks = (page) => canvas(page).locator('body').evaluate((body)
 const canvasClicks = (page) => canvas(page).locator('body').evaluate((body) =>
   Object.assign({}, body.ownerDocument.defaultView.__toolrailClicks));
 
+/**
+ * Record, for each Escape keydown in the canvas from now on, whether it
+ * was canceled when the rail's canvas handlers were done with it. The
+ * listener is added after the rail's (same document, same capture
+ * phase), so it runs after them and before WordPress's own handlers on
+ * the elements below.
+ */
+const recordEscapes = (page) => canvas(page).locator('body').evaluate((body) => {
+  const win = body.ownerDocument.defaultView;
+  win.__e2eEscapes = [];
+  body.ownerDocument.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      win.__e2eEscapes.push(e.defaultPrevented);
+    }
+  }, true);
+});
+
+/** What recordEscapes saw, in order. */
+const escapesCanceled = (page) => canvas(page).locator('body').evaluate((body) =>
+  body.ownerDocument.defaultView.__e2eEscapes);
+
+/** Whether keyboard focus is in the canvas iframe. */
+const canvasHasFocus = (page) => page.evaluate(() =>
+  document.activeElement === document.querySelector('iframe[name="editor-canvas"]'));
+
 const bar = (page) => page.locator('#toolrail-csel-bar');
 const barButton = (page, action) => page.locator('#toolrail-csel-bar [data-csel-action="' + action + '"]');
 
@@ -320,7 +362,7 @@ test.describe('canvas selection (#14): the rectangle', () => {
     const omega = await boxOf(page, ids.omega);
     const group = await boxOf(page, ids.group);
 
-    await drag(page, { x: omega.left + 100, y: omega.bottom + 90 }, { x: omega.left + 260, y: group.bottom - 10 });
+    await drag(page, { x: omega.left + 100, y: await belowContentY(page, omega) }, { x: omega.left + 260, y: group.bottom - 10 });
 
     await expect.poll(() => selected(page)).toEqual([ids.group, ids.omega]);
     expect(await order(page)).toEqual([ids.alpha, ids.beta, ids.gamma, ids.group, ids.omega]);
@@ -340,7 +382,7 @@ test.describe('canvas selection (#14): the rectangle', () => {
     await expect(page.locator('#toolrail-canvas-marquee')).toHaveCount(0);
     expect(await order(page)).toHaveLength(5);
 
-    await page.mouse.click(omega.left + 100, omega.bottom + 90);
+    await page.mouse.click(omega.left + 100, await belowContentY(page, omega));
     await expect.poll(async () => (await order(page)).length).toBe(6);
     const names = await page.evaluate(() =>
       window.wp.data.select('core/block-editor').getBlocks().map((b) => b.name));
@@ -714,12 +756,28 @@ test.describe('canvas selection (#14): keyboard', () => {
     // Core's own arrow keys move the block cursor; the kept set stays.
     await page.keyboard.press('ArrowDown');
     await expect.poll(() => selected(page)).toEqual([ids.gamma]);
-    await page.keyboard.press('ArrowDown');
-    await expect.poll(() => selected(page)).toEqual([ids.inner1]);
-    await page.keyboard.press('ArrowDown');
-    await page.keyboard.press('ArrowDown');
-    await expect.poll(() => selected(page)).toEqual([ids.omega]);
-    expect(await outlined(page)).toEqual([ids.beta]);
+    // Walk on to OMEGA, one block per key. Core's path through the Group
+    // differs by version: up to WordPress 7.1 ArrowDown from GAMMA goes
+    // into the first inner block; from 7.2 it selects the Group itself
+    // first (#162). Both are core's own arrows, so both paths are
+    // accepted. What is pinned is unchanged: the cursor moves with core's
+    // arrows, and the kept set stays at every step.
+    const path = [];
+    let current = ids.gamma;
+    for (let step = 0; step < 6 && current !== ids.omega; step++) {
+      const from = current;
+      await page.keyboard.press('ArrowDown');
+      await expect.poll(async () => (await selected(page)).join(',')).not.toBe(from);
+      const now = await selected(page);
+      expect(now).toHaveLength(1);
+      current = now[0];
+      path.push(current);
+      expect(await outlined(page)).toEqual([ids.beta]);
+    }
+    expect([
+      [ids.inner1, ids.inner2, ids.omega],
+      [ids.group, ids.inner1, ids.inner2, ids.omega],
+    ]).toContainEqual(path);
 
     await page.keyboard.press('Control+Space');
     await expect.poll(() => outlined(page)).toEqual([ids.beta, ids.omega]);
@@ -739,15 +797,27 @@ test.describe('canvas selection (#14): keyboard', () => {
 
     await page.evaluate(() => window.toolrail.setActiveTool('pin:core/heading'));
     await canvas(page).locator('body').evaluate((body) => body.focus());
+    await recordEscapes(page);
     await page.keyboard.press('Escape');
     expect(await page.evaluate(() => window.toolrail.getActiveTool())).toBe('select');
     expect(await outlined(page)).toEqual([ids.alpha, ids.gamma]);
     await expect.poll(() => liveText(page)).toBe('Tool disarmed. Select is active.');
+    // One thing per Escape for WordPress too: from 7.2, an Escape in the
+    // canvas moves focus out to a stop before the canvas, unless the key
+    // is canceled. The rail cancels the Escape it used, so focus stays in
+    // the canvas, as on 7.1 (#162).
+    expect(await canvasHasFocus(page)).toBe(true);
 
     await page.keyboard.press('Escape');
     await expect.poll(() => outlined(page)).toEqual([]);
     await expect(bar(page)).toBeHidden();
     await expect.poll(() => liveText(page)).toBe('Selection cleared.');
+    expect(await canvasHasFocus(page)).toBe(true);
+
+    // An Escape the rail does not use (nothing armed, nothing kept) goes
+    // to WordPress unchanged: not canceled.
+    await page.keyboard.press('Escape');
+    expect(await escapesCanceled(page)).toEqual([true, true, false]);
   });
 
   test('Ctrl+Enter goes to the bar: one Tab stop, arrows inside, and Escape returns to the canvas with the set kept', async ({ page }) => {
