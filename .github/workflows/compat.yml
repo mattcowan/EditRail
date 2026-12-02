@@ -13,9 +13,11 @@
 #   a pull request that changes this file, so a change here is proved before
 #   it merges.
 # - The same 3 browsers x 3 shards as ci.yml.
-# - A failed scheduled run sends GitHub's failure email to the person who last
-#   changed the cron line below. A manual run notifies the person who started
-#   it. Nothing is posted to the repository.
+# - GitHub notifies one person of a failed scheduled run: the person who last
+#   changed the cron line below or, after the workflow was turned off and on
+#   again, the person who turned it on. A manual run notifies the person who
+#   started it. The email comes only when that person's Actions notifications
+#   are on. Nothing is posted to the repository.
 # - GitHub turns off a scheduled workflow in a public repository after 60 days
 #   with no activity in the repository. Turn it on again in the Actions tab.
 name: Compatibility
@@ -43,9 +45,11 @@ jobs:
   e2e-nightly:
     name: Nightly + Gutenberg (${{ matrix.browser }} ${{ matrix.shard }}/3)
     runs-on: ubuntu-latest
-    # The sum of the step limits below, plus 5 minutes for the short steps,
-    # as in ci.yml (#81).
-    timeout-minutes: 80
+    # The sum of the step limits below (85 minutes, the failure log step
+    # included), plus 5 minutes for the steps with no limit, as in ci.yml
+    # (#81). So a step that reaches its own limit fails the step, and the
+    # failure steps still run.
+    timeout-minutes: 90
     strategy:
       # Finish every shard, so one red job shows all of its failures and the
       # other browsers still report.
@@ -99,11 +103,13 @@ jobs:
       - run: npx wp-env start
         timeout-minutes: 10
       # The only record of which nightly and which Gutenberg this run tested.
+      # A failure here must not skip the tests.
       - name: WordPress and plugin versions
         run: |
           npx wp-env run cli wp core version -- --extra
           npx wp-env run cli wp plugin list
         timeout-minutes: 5
+        continue-on-error: true
       # --max-failures stops a shard early when the new WordPress breaks
       # everything: with retries 0 and 30 s per test, a shard of failures
       # would reach the step limit before Playwright writes its report.
