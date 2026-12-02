@@ -406,18 +406,41 @@
   var gestureGeneration = 0;
 
   /**
+   * The armed mouse press in the canvas that has not had its click yet,
+   * as {pointerId, x, y}, or null. handleCanvasPointerup reads it to
+   * finish an insert the browser sends no click for; handleCanvasClick
+   * clears it, so a press that gets its click never inserts twice.
+   *
+   * @type {Object|null}
+   */
+  var armedPress = null;
+
+  // How far (px, on either axis) the pointer may move between the press
+  // and the release before the release is a drag and not a click. The
+  // same 5px as the canvas rectangle (onCanvasMarqueeMove).
+  var ARMED_PRESS_SLOP = 5;
+
+  /**
    * Snapshot the canvas before the browser reacts to the gesture, so the
    * stray-block sweep can tell what core appends during this click from
    * what the author already had. The generation bump comes first and
    * unconditionally: a Select gesture still has to invalidate a sweep left
    * pending by the previous armed click, because core's append IS the
    * author's intent under Select.
+   *
+   * An armed primary MOUSE press is also recorded (armedPress), so its
+   * release can finish the insert when the browser sends no click
+   * (handleCanvasPointerup). Any other press ends a recorded one.
+   *
+   * @param {PointerEvent} e The canvas pointerdown.
+   * @return {void}
    */
-  function handleCanvasPointerdown() {
+  function handleCanvasPointerdown(e) {
     // Bump FIRST and unconditionally: a gesture with Select active still
     // has to invalidate a pending sweep from the previous armed click,
     // because core's append is the author's intent under Select.
     gestureGeneration++;
+    armedPress = null;
 
     if (T.activeTool === 'select') {
       preGestureIds = null;
@@ -428,6 +451,71 @@
       ids[b.clientId] = true;
     });
     preGestureIds = ids;
+
+    // Mouse only. A touch or pen tap gets its click from the browser's
+    // tap recognition, which can come in a later task than the release,
+    // so the release could not know that no click will follow.
+    if (e && e.pointerType === 'mouse' && e.button === 0 && e.isPrimary !== false) {
+      armedPress = { pointerId: e.pointerId, x: e.clientX, y: e.clientY };
+    }
+  }
+
+  /**
+   * Finish an armed insert on the RELEASE when the browser sends no click
+   * for the press (#162).
+   *
+   * The browser sends a click only when the press and the release reach
+   * the same element, or elements that are still in the document. On
+   * WordPress 7.2 the press on an unselected empty media placeholder can
+   * land on the placeholder's illustration (7.2's editor styles no longer
+   * make an SVG in a block ignore the pointer; 7.1 did), the block
+   * renders again on that press and removes the illustration, and the
+   * release has no click: handleCanvasClick never ran, and the armed tool
+   * did nothing.
+   *
+   * The insert is the click's own: handleCanvasClick runs with this
+   * pointerup as its event, so the insertion point (resolveInsertionPoint
+   * and climbToAllowedParent read the target and the coordinates), Shift
+   * keeps the tool armed, the stray-paragraph sweep, the "cannot insert"
+   * notice and the non-iframed editor's target check are all the same.
+   *
+   * "No click follows" is known without a long timer: a mouse click is
+   * dispatched in the same task as the pointerup and the mouseup it
+   * follows (Chromium, Gecko and WebKit all dispatch it while they handle
+   * the release), so it always runs before a zero-delay timer set here.
+   * When it comes, handleCanvasClick clears armedPress, and the timer
+   * finds a different record and does nothing. The canvas rectangle
+   * relies on the same order to swallow its click (onCanvasMarqueeUp).
+   *
+   * A release more than ARMED_PRESS_SLOP from the press is a drag, not an
+   * insert. Select is never armed here, so the canvas selection gestures
+   * do not meet this path.
+   *
+   * @param {PointerEvent} e The canvas pointerup.
+   * @return {void}
+   */
+  function handleCanvasPointerup(e) {
+    var press = armedPress;
+    if (!press || e.pointerId !== press.pointerId || e.button !== 0) {
+      return;
+    }
+    if (Math.abs(e.clientX - press.x) > ARMED_PRESS_SLOP || Math.abs(e.clientY - press.y) > ARMED_PRESS_SLOP) {
+      armedPress = null;
+      return;
+    }
+    window.setTimeout(function () {
+      if (armedPress !== press) {
+        // The click came (or a new press started): nothing to finish.
+        return;
+      }
+      armedPress = null;
+      handleCanvasClick(e);
+    }, 0);
+  }
+
+  /** A canceled pointer has no click and no insert to finish. */
+  function handleCanvasPointercancel() {
+    armedPress = null;
   }
 
   /**
@@ -438,10 +526,18 @@
    * block the rail says so and STAYS armed — a silent disarm reads as the
    * tool having done nothing.
    *
-   * @param {MouseEvent} e The canvas click.
+   * Also the insert for a press the browser sends no click for: then
+   * handleCanvasPointerup calls this with the pointerup, after that event
+   * has finished, so preventDefault() and stopPropagation() below do
+   * nothing for it.
+   *
+   * @param {MouseEvent|PointerEvent} e The canvas click, or the pointerup
+   *                                    of a press with no click.
    * @return {void}
    */
   function handleCanvasClick(e) {
+    // This press got its click: its release has nothing left to finish.
+    armedPress = null;
     if (T.activeTool === 'select') {
       return;
     }
@@ -708,6 +804,110 @@
   }
 
   /**
+   * Whether typing in the canvas document now goes into a block: focus is
+   * on an element inside it, or focus is on an editing host around it
+   * (from WordPress 7.2, core can make the whole block list one editable
+   * area and move focus there, with the caret in the block) and the caret
+   * is inside the block.
+   *
+   * @param {Document} doc The canvas document.
+   * @param {Element}  el  The block's element.
+   * @return {boolean}
+   */
+  function typingGoesInto(doc, el) {
+    var active = doc.activeElement;
+    if (!active) {
+      return false;
+    }
+    if (el.contains(active)) {
+      return true;
+    }
+    if (!active.isContentEditable || !active.contains(el)) {
+      return false;
+    }
+    var selection = doc.getSelection ? doc.getSelection() : null;
+    return !!(selection && selection.rangeCount && selection.anchorNode && el.contains(selection.anchorNode));
+  }
+
+  /**
+   * Move focus into the block a keyboard insert made, when core does not
+   * (#162). Until WordPress 7.1, core's insertBlocks() moved focus into
+   * the block it selected, from wherever focus was: the author pressed
+   * Ctrl+Enter on the rail and typed into the new block. On 7.2, a text
+   * block inserted BETWEEN two blocks is selected, but core does not move
+   * focus to it (at the end of the content, and after replaceBlocks(), it
+   * still does; core alone does the same, so it is an upstream change).
+   * Focus stayed on the rail (or on the block the key was pressed in),
+   * and the author had to find the new block before typing.
+   *
+   * Focus follows CORE'S SELECTION, as it did on 7.1: insertBlocks()
+   * selects the first block it inserts (the first block of a pattern) and
+   * replaceBlocks() the last one, or core selects a block inside the new
+   * one. Nothing is focused when that block is not one this insert made.
+   * In the block, the target is its own text field when it has one (a
+   * heading's editable), else the block itself, the way core picks it.
+   * On 7.2, core's selection handler can then move focus on to its
+   * editing host around the blocks, with the caret still in the new
+   * block (typingGoesInto): typing goes into the block either way.
+   *
+   * Nothing is done twice. The check runs after core has had its turn
+   * (core focuses in an effect of the render the insert causes, before a
+   * zero-delay timer), and when typing already goes into the block, core
+   * did it and this does nothing (7.1). When focus went somewhere other than
+   * the canvas in the meantime, the author moved it, and it stays. While
+   * the block is not yet in the canvas, it tries again on the next
+   * frames, a few times.
+   *
+   * The insert's announcement is made before this runs, as on 7.1, where
+   * core's focus also came after it.
+   *
+   * @param {string[]} insertedIds The clientIds of the top-level blocks the
+   *                               key inserted.
+   * @return {void}
+   */
+  function focusInsertedBlock(insertedIds) {
+    var topBefore = document.activeElement;
+    var tries = 0;
+    var attempt = function () {
+      var sel = wp.data.select('core/block-editor');
+      var id = sel.getSelectedBlockClientId();
+      if (!id || !insertedIds.some(function (made) {
+        return made === id || sel.getBlockParents(id).indexOf(made) !== -1;
+      })) {
+        return;
+      }
+      var doc = canvasDoc();
+      var el = doc ? doc.querySelector('[data-block="' + id + '"]') : null;
+      if (!el) {
+        if (tries++ < 10) {
+          window.requestAnimationFrame(attempt);
+        }
+        return;
+      }
+      var top = document.activeElement;
+      var frame = doc === document || !doc.defaultView ? null : doc.defaultView.frameElement;
+      var inCanvas = !frame || top === frame;
+      if (inCanvas && typingGoesInto(doc, el)) {
+        // Core moved focus into the block itself.
+        return;
+      }
+      if (top !== topBefore && !inCanvas && top !== document.body) {
+        // The author moved focus somewhere else.
+        return;
+      }
+      var target = el;
+      if (!el.isContentEditable) {
+        target = Array.prototype.filter.call(
+          el.querySelectorAll('[contenteditable="true"], input, textarea'),
+          function (field) { return field.closest('[data-block]') === el; }
+        )[0] || el;
+      }
+      target.focus();
+    };
+    window.setTimeout(attempt, 0);
+  }
+
+  /**
    * The keyboard insert (#37): while a tool is armed, Ctrl+Enter (Cmd+Enter
    * on a Mac) inserts its block after the selected block, from the rail or
    * from the canvas. Before this the only insert was the canvas click, so
@@ -718,7 +918,10 @@
    *
    * Otherwise the armed click's contract: Shift keeps the tool armed, and
    * a block no parent accepts is announced while the tool STAYS armed.
-   * The insert is announced too; core's insertBlocks() says nothing.
+   * The insert is announced too; core's insertBlocks() says nothing. Focus
+   * then goes into the new block, with or without Shift, so the author
+   * can type in it at once (focusInsertedBlock); with Shift, the same key
+   * in the canvas inserts again.
    *
    * @param {KeyboardEvent} e A keydown from the canvas or the top document.
    * @return {boolean} Whether the key was taken.
@@ -776,6 +979,7 @@
     } else {
       dispatch.insertBlocks(blocks, point.index, point.rootClientId);
     }
+    focusInsertedBlock(blocks.map(function (b) { return b.clientId; }));
 
     if (e.shiftKey) {
       speak(sprintf(
@@ -798,14 +1002,32 @@
    * The canvas keys: Ctrl+Enter inserts the armed tool's block, and Escape
    * disarms, so the author never has to go back to the rail for either.
    *
+   * One thing per Escape. The Escape that disarms is canceled
+   * (preventDefault), so nothing else acts on it:
+   *
+   *   the kept set           handleCanvasSelectKeydown leaves a canceled
+   *                          key alone, so the set stays until the next
+   *                          Escape
+   *   core's canvas exit     from WordPress 7.2, an Escape in the canvas
+   *                          moves focus out to a stop before the canvas
+   *                          ("Editor canvas"; useTabNav in
+   *                          block-editor.js). Its handler is on the
+   *                          writing-flow element in the bubble phase and
+   *                          returns at once for a canceled key; this
+   *                          handler is on the canvas document in the
+   *                          capture phase, so it always runs first.
+   *                          Focus stays where the author is, as on 7.1
+   *
+   * It is not STOPPED: a listener that does not read defaultPrevented
+   * (core's end of typing mode, for one) still runs. An Escape this
+   * handler does not use is not canceled, and core acts on it as before.
+   *
    * @param {KeyboardEvent} e The canvas keydown.
    * @return {void}
    */
   function handleCanvasKeydown(e) {
     if (!insertOnKey(e) && disarmOnEscape(e)) {
-      // One thing per Escape: the press that disarmed a tool does not
-      // also clear the canvas selection (handleCanvasSelectKeydown).
-      csel.escapeEvent = e;
+      e.preventDefault();
     }
   }
 
@@ -869,8 +1091,11 @@
   function unbindCanvas(doc) {
     doc.removeEventListener('pointerdown', handleCanvasPointerdown, true);
     doc.removeEventListener('pointerdown', handleCanvasPointerdownClose, true);
+    doc.removeEventListener('pointerup', handleCanvasPointerup, true);
+    doc.removeEventListener('pointercancel', handleCanvasPointercancel, true);
     doc.removeEventListener('click', handleCanvasClick, true);
     doc.removeEventListener('keydown', handleCanvasKeydown, true);
+    armedPress = null;
     unbindCanvasSelect(doc);
   }
 
@@ -951,6 +1176,8 @@
     boundDoc = doc;
     doc.addEventListener('pointerdown', handleCanvasPointerdown, true);
     doc.addEventListener('pointerdown', handleCanvasPointerdownClose, true);
+    doc.addEventListener('pointerup', handleCanvasPointerup, true);
+    doc.addEventListener('pointercancel', handleCanvasPointercancel, true);
     doc.addEventListener('click', handleCanvasClick, true);
     doc.addEventListener('keydown', handleCanvasKeydown, true);
     // Canvas selection (#14) binds after the handlers above, so its
@@ -1153,9 +1380,6 @@
       // Latched by a finished or canceled rectangle so the click the
       // browser fires next is swallowed; any new press clears it.
       swallowClick: false,
-      // The Escape keydown that disarmed a tool. That press has done its
-      // one thing, so it does not also clear the selection.
-      escapeEvent: null,
       // The data registry, from the rail's one React island. Its batch()
       // makes a move of several blocks ONE undo step.
       registry: null,
@@ -3138,7 +3362,8 @@
 
   /**
    * The canvas keys for the selection. Bound after handleCanvasKeydown,
-   * so an Escape that disarmed a tool is already marked.
+   * so an Escape that disarmed a tool is already canceled, and this
+   * handler leaves it alone.
    *
    *   Ctrl+Space (Cmd+Space)      add the selected block(s) to the kept
    *                               set, or remove them: the keyboard form
@@ -3147,7 +3372,9 @@
    *                               armed: go to the bar with the group
    *                               actions
    *   Escape                      cancel a rectangle in flight; else
-   *                               clear the kept set
+   *                               clear the kept set (the key is then
+   *                               canceled, so core does not also move
+   *                               focus out of the canvas)
    *
    * The operating system can take Ctrl+Space (and Cmd+Space) before the
    * page sees it; the block Options menu item is the same toggle for
@@ -3204,11 +3431,14 @@
         cancelCanvasMarquee(true);
         return;
       }
-      if (csel.escapeEvent === e) {
-        csel.escapeEvent = null;
-        return;
-      }
-      if (canvasSelectEnabled()) {
+      // An Escape that disarmed a tool was canceled by handleCanvasKeydown
+      // and returned above: one thing per Escape. An Escape that clears
+      // the kept set is canceled too, for the same reason, so core does
+      // not also move focus out of the canvas (WordPress 7.2; see
+      // handleCanvasKeydown). With no kept set the key is not used here
+      // and goes to core unchanged.
+      if (canvasSelectEnabled() && csel.ids.length) {
+        e.preventDefault();
         endCanvasSelection(true);
       }
       return;

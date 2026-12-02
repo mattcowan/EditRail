@@ -601,3 +601,122 @@ test.describe('QA 2026-09-11 follow-ups (1.0.2)', () => {
     await expect.poll(() => blockNames(page)).toEqual(['core/paragraph', 'core/image']);
   });
 });
+
+/**
+ * Seed two headings, arm Paragraph, and return a point in the first
+ * heading's top quarter (canvas coordinates) for a hand-made press: an
+ * armed press there inserts a paragraph before it.
+ *
+ * @return {Promise<{x: number, y: number}>}
+ */
+async function seedAndArmForPress(page) {
+  await page.evaluate(() => {
+    const { createBlock } = window.wp.blocks;
+    window.wp.data.dispatch('core/block-editor').resetBlocks([
+      createBlock('core/heading', { content: 'FIRST' }),
+      createBlock('core/heading', { content: 'SECOND' }),
+    ]);
+    window.wp.data.dispatch('core/block-editor').clearSelectedBlock();
+  });
+  await waitForCanvas(page);
+  await page.locator('#toolrail-rail [data-tool="pin:core/paragraph"]').click();
+  await waitForCanvas(page, { armed: true });
+  return canvas(page).locator('[data-type="core/heading"]').first().evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    return { x: r.left + 30, y: r.top + r.height / 4 };
+  });
+}
+
+/**
+ * Send a hand-made press to the canvas, the way a browser does: a
+ * pointerdown and a pointerup, and a click only when asked, all in one
+ * task. The browser sends no click when the press and the release reach
+ * different elements and the first is gone (WordPress 7.2's empty media
+ * placeholder, #162); this is that case on any WordPress.
+ *
+ * @param {Object} o {x, y, upX, upY, click, shift}: the press point, the
+ *                   release point (default: the same), whether a click
+ *                   follows, and whether Shift is held.
+ */
+function press(page, o) {
+  return canvas(page).locator('body').evaluate((body, opts) => {
+    const doc = body.ownerDocument;
+    const win = doc.defaultView;
+    const upX = opts.upX === undefined ? opts.x : opts.upX;
+    const upY = opts.upY === undefined ? opts.y : opts.upY;
+    const init = (x, y, buttons) => ({
+      bubbles: true, cancelable: true, composed: true, view: win,
+      pointerId: 1, pointerType: 'mouse', isPrimary: true,
+      button: 0, buttons, clientX: x, clientY: y, shiftKey: !!opts.shift,
+    });
+    doc.elementFromPoint(opts.x, opts.y).dispatchEvent(new win.PointerEvent('pointerdown', init(opts.x, opts.y, 1)));
+    const upTarget = doc.elementFromPoint(upX, upY);
+    upTarget.dispatchEvent(new win.PointerEvent('pointerup', init(upX, upY, 0)));
+    if (opts.click) {
+      upTarget.dispatchEvent(new win.MouseEvent('click', init(upX, upY, 0)));
+    }
+  }, o);
+}
+
+test.describe('armed press with no click (#162)', () => {
+  test('a press and a release with no click insert once, at the same place a click would', async ({ page }) => {
+    await openNewPost(page);
+    const at = await seedAndArmForPress(page);
+    await press(page, { x: at.x, y: at.y });
+    await expect.poll(() => blockNames(page)).toEqual(['core/paragraph', 'core/heading', 'core/heading']);
+    await expect(page.locator('#toolrail-rail [data-tool="select"]')).toHaveAttribute('aria-pressed', 'true');
+    // Still one, after the release has had every chance to run twice.
+    await page.waitForTimeout(400);
+    expect(await blockNames(page)).toEqual(['core/paragraph', 'core/heading', 'core/heading']);
+  });
+
+  test('a press whose click arrives inserts once: the release does not insert as well', async ({ page }) => {
+    await openNewPost(page);
+    const at = await seedAndArmForPress(page);
+    await press(page, { x: at.x, y: at.y, click: true });
+    await expect.poll(() => blockNames(page)).toEqual(['core/paragraph', 'core/heading', 'core/heading']);
+    await page.waitForTimeout(400);
+    expect(await blockNames(page)).toEqual(['core/paragraph', 'core/heading', 'core/heading']);
+
+    // The same with a real click from the browser.
+    await page.locator('#toolrail-rail [data-tool="pin:core/paragraph"]').click();
+    await waitForCanvas(page, { armed: true });
+    await canvas(page).locator('[data-type="core/heading"]').first().click({ position: { x: 30, y: 4 } });
+    await expect.poll(() => blockNames(page)).toHaveLength(4);
+    await page.waitForTimeout(400);
+    expect(await blockNames(page)).toEqual(['core/paragraph', 'core/paragraph', 'core/heading', 'core/heading']);
+  });
+
+  test('a release away from the press is a drag: nothing is inserted and the tool stays armed', async ({ page }) => {
+    await openNewPost(page);
+    const at = await seedAndArmForPress(page);
+    await press(page, { x: at.x, y: at.y, upX: at.x + 40, upY: at.y + 20 });
+    await page.waitForTimeout(400);
+    expect(await blockNames(page)).toEqual(['core/heading', 'core/heading']);
+    await expect(page.locator('#toolrail-rail [data-tool="pin:core/paragraph"]')).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  test('Shift on the release keeps the tool armed, as it does for a click', async ({ page }) => {
+    await openNewPost(page);
+    const at = await seedAndArmForPress(page);
+    await press(page, { x: at.x, y: at.y, shift: true });
+    await expect.poll(() => blockNames(page)).toEqual(['core/paragraph', 'core/heading', 'core/heading']);
+    await expect(page.locator('#toolrail-rail [data-tool="pin:core/paragraph"]')).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  test('a block no parent accepts, with no click: the notice shows and the tool stays armed', async ({ page }) => {
+    await openNewPost(page);
+    await page.evaluate(() => {
+      window.toolrail.registerTool({ id: 'e2e-press-column', label: 'E2E Press Column', insertBlock: 'core/column' });
+    });
+    const at = await seedAndArmForPress(page);
+    await page.locator('#toolrail-rail [data-tool="e2e-press-column"]').click();
+    await waitForCanvas(page, { armed: true });
+    await press(page, { x: at.x, y: at.y });
+    await expect.poll(() => page.evaluate(() =>
+      window.wp.data.select('core/notices').getNotices().some((n) => n.id === 'toolrail-cannot-insert')
+    )).toBe(true);
+    expect(await blockNames(page)).toEqual(['core/heading', 'core/heading']);
+    await expect(page.locator('#toolrail-rail [data-tool="e2e-press-column"]')).toHaveAttribute('aria-pressed', 'true');
+  });
+});
