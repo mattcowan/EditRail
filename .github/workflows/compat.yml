@@ -45,11 +45,11 @@ jobs:
   e2e-nightly:
     name: Nightly + Gutenberg (${{ matrix.browser }} ${{ matrix.shard }}/3)
     runs-on: ubuntu-latest
-    # The sum of the step limits below (85 minutes, the failure log step
+    # The sum of the step limits below (100 minutes, the failure log step
     # included), plus 5 minutes for the steps with no limit, as in ci.yml
     # (#81). So a step that reaches its own limit fails the step, and the
     # failure steps still run.
-    timeout-minutes: 90
+    timeout-minutes: 105
     strategy:
       # Finish every shard, so one red job shows all of its failures and the
       # other browsers still report.
@@ -114,8 +114,10 @@ jobs:
       # everything: with retries 0 and 30 s per test, a shard of failures
       # would reach the step limit before Playwright writes its report.
       # The step limit is under the job limit, so the steps below still run.
+      # A passing shard took up to 25.1 minutes (Firefox) on 2026-12-02, so
+      # the limit is 40, the same as in ci.yml.
       - run: npm run test:e2e -- --shard=${{ matrix.shard }}/3 --fully-parallel --max-failures=10
-        timeout-minutes: 25
+        timeout-minutes: 40
         env:
           TOOLRAIL_URL: http://localhost:8888
           TOOLRAIL_ADMIN_USER: admin
