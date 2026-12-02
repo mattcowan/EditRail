@@ -403,8 +403,12 @@ test.describe('a saved set for each post type (#94)', () => {
     // this test pins cannot happen there (#162). The read starts when the
     // preferences store is made, long before the rail is up, so a short
     // wait is enough to tell. Where the read happens, the test is unchanged.
+    // The skip is for 7.2 and later only (the admin body class branch-X-Y):
+    // on an older WordPress, a missing read is a fault, and the test fails.
     await expect.poll(() => attachRead, { timeout: 3000 }).toBe(true).catch(() => {});
-    if (!attachRead) {
+    const branch = await page.evaluate(() => (document.body.className.match(/\bbranch-(\d+)-(\d+)\b/) || []).slice(1).map(Number));
+    const noLateRead = branch.length === 2 && (branch[0] > 7 || (branch[0] === 7 && branch[1] >= 2));
+    if (!attachRead && noLateRead) {
       await page.unrouteAll({ behavior: 'wait' });
       test.skip(true, 'This WordPress makes no late preferences read (WordPress 7.2 and later), so there is no late attach to test.');
     }

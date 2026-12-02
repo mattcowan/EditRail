@@ -145,7 +145,7 @@ jobs:
     # that can be slow or hang has its own limit below. The job limit is
     # their sum plus 5 minutes for the short steps, so a slow install
     # does not take the time the tests need (#81).
-    timeout-minutes: 80
+    timeout-minutes: 95
     strategy:
       # Finish every shard, so one red job shows all of its failures and
       # the other browsers still report.
@@ -200,9 +200,11 @@ jobs:
       # without it, a shard takes whole files, and the files differ a lot
       # in size (#101). The config keeps workers: 1,
       # so the tests in a shard still run one at a time. A shard took
-      # 6.6-12.6 minutes on 2026-10-22 (run 39835206197).
+      # 6.6-12.6 minutes on 2026-10-22 (run 39835206197), and up to 25.1
+      # minutes (Firefox) on 2026-12-02 (run 46954849948), when the 25
+      # minute limit stopped a shard that had passed every test.
       - run: npm run test:e2e -- --shard=${{ matrix.shard }}/3 --fully-parallel
-        timeout-minutes: 25
+        timeout-minutes: 40
         env:
           TOOLRAIL_URL: http://localhost:8888
           TOOLRAIL_ADMIN_USER: admin

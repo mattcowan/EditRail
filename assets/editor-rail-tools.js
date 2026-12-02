@@ -529,7 +529,9 @@
    * Also the insert for a press the browser sends no click for: then
    * handleCanvasPointerup calls this with the pointerup, after that event
    * has finished, so preventDefault() and stopPropagation() below do
-   * nothing for it.
+   * nothing for it. Read only the target, the coordinates and the modifier
+   * keys from e: after dispatch, e.currentTarget is null and
+   * e.composedPath() is empty.
    *
    * @param {MouseEvent|PointerEvent} e The canvas click, or the pointerup
    *                                    of a press with no click.
@@ -701,6 +703,15 @@
    * dialogs and the overview each close one level per press, and their
    * handlers run on the same document keydown.
    *
+   * An Escape that disarms in the canvas document is canceled here
+   * (preventDefault), so it does one thing (handleCanvasKeydown). The
+   * test is the listener's document, not which handler called this: an
+   * editor that goes iframe-less after the top-document binding was made
+   * has the canvas in the top document, and this top-document listener
+   * then runs BEFORE handleCanvasKeydown, which finds Select and does
+   * nothing. An Escape in the top document beside an iframed canvas is
+   * not canceled, as before.
+   *
    * @param {KeyboardEvent} e A keydown from the canvas or the top document.
    * @return {boolean} Whether a tool was disarmed.
    */
@@ -713,6 +724,9 @@
     }
     setActiveTool('select');
     speak(__('Tool disarmed. Select is active.', 'editrail'));
+    if (e.currentTarget === boundDoc) {
+      e.preventDefault();
+    }
     return true;
   }
 
@@ -886,7 +900,13 @@
       }
       var top = document.activeElement;
       var frame = doc === document || !doc.defaultView ? null : doc.defaultView.frameElement;
-      var inCanvas = !frame || top === frame;
+      // A non-iframed editor keeps the canvas in the top document: focus is
+      // in the canvas when it is inside the content area (as in
+      // insertKeyTargetAllowed), not anywhere in that document, so a
+      // sidebar field the author moved to keeps its focus.
+      var inCanvas = frame
+        ? top === frame
+        : !!(top && top.closest && top.closest('.editor-styles-wrapper'));
       if (inCanvas && typingGoesInto(doc, el)) {
         // Core moved focus into the block itself.
         return;
@@ -1003,7 +1023,7 @@
    * disarms, so the author never has to go back to the rail for either.
    *
    * One thing per Escape. The Escape that disarms is canceled
-   * (preventDefault), so nothing else acts on it:
+   * (preventDefault, in disarmOnEscape), so nothing else acts on it:
    *
    *   the kept set           handleCanvasSelectKeydown leaves a canceled
    *                          key alone, so the set stays until the next
@@ -1026,8 +1046,8 @@
    * @return {void}
    */
   function handleCanvasKeydown(e) {
-    if (!insertOnKey(e) && disarmOnEscape(e)) {
-      e.preventDefault();
+    if (!insertOnKey(e)) {
+      disarmOnEscape(e);
     }
   }
 
@@ -3431,8 +3451,8 @@
         cancelCanvasMarquee(true);
         return;
       }
-      // An Escape that disarmed a tool was canceled by handleCanvasKeydown
-      // and returned above: one thing per Escape. An Escape that clears
+      // An Escape that disarmed a tool was canceled by disarmOnEscape and
+      // returned above: one thing per Escape. An Escape that clears
       // the kept set is canceled too, for the same reason, so core does
       // not also move focus out of the canvas (WordPress 7.2; see
       // handleCanvasKeydown). With no kept set the key is not used here
