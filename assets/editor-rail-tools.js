@@ -3370,8 +3370,10 @@
    * selectionchange selects the paragraph again, so the press did not
    * deselect. Bound in the capture phase on the canvas document, so it
    * runs before core's mouseup. It acts only when no block is selected, so
-   * the paragraph core appends for a press below the content keeps its
-   * caret. The bug is in core; no upstream issue is filed yet.
+   * a press that leaves a block selected keeps that block's caret. The
+   * flag is set only for a press on empty space, and the next press clears
+   * it, also when this mouseup never comes (a release outside the canvas
+   * document). The bug is in core; no upstream issue is filed yet.
    *
    * @return {void}
    */
