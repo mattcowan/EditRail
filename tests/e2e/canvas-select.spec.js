@@ -388,6 +388,18 @@ test.describe('canvas selection (#14): the rectangle', () => {
       window.wp.data.select('core/block-editor').getBlocks().map((b) => b.name));
     expect(names[5]).toBe('core/paragraph');
     expect(await outlined(page)).toEqual([]);
+    // The caret is in the appended paragraph, so the author can type at
+    // once: the empty-press caret removal (#164) must not take it away (PR
+    // #165 review). The caret, not focus: on WordPress 7.2 the canvas body
+    // holds focus as the editing host while the caret is in the paragraph.
+    const appended = (await order(page))[5];
+    await expect.poll(() => canvas(page).locator('body').evaluate((body) => {
+      const s = body.ownerDocument.getSelection();
+      const node = s && s.rangeCount ? s.anchorNode : null;
+      const el = node && (node.nodeType === 1 ? node : node.parentElement);
+      const block = el && el.closest('[data-block]');
+      return block ? block.getAttribute('data-block') : '';
+    })).toBe(appended);
   });
 
   test('a drag that starts inside a block\'s text still selects text', async ({ page }) => {
