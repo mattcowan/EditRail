@@ -1400,6 +1400,9 @@
       // Latched by a finished or canceled rectangle so the click the
       // browser fires next is swallowed; any new press clears it.
       swallowClick: false,
+      // True from a press on empty canvas space to its mouseup (see
+      // handleCanvasSelectMouseup); any new press clears it.
+      emptyPress: false,
       // The data registry, from the rail's one React island. Its batch()
       // makes a move of several blocks ONE undo step.
       registry: null,
@@ -3292,6 +3295,7 @@
    */
   function handleCanvasSelectPointerdown(e) {
     csel.swallowClick = false;
+    csel.emptyPress = false;
     csel.focusHold++;
     if (csel.marquee) {
       // A second press during a gesture (another button, another
@@ -3314,6 +3318,7 @@
     var doc = boundDoc;
 
     if (canvasSelectIsEmptySpace(e, doc)) {
+      csel.emptyPress = true;
       if (!e.altKey) {
         startCanvasMarquee(e, toggleKey);
       }
@@ -3352,6 +3357,38 @@
       // A plain press selects something else, the way a plain click
       // replaces a selection anywhere. Core does the selecting.
       endCanvasSelection(true);
+    }
+  }
+
+  /**
+   * Remove the caret that a press on empty canvas space leaves in a block
+   * that is no longer selected. Since WordPress 7.2, a selected paragraph
+   * makes the canvas body the editing host. Firefox's mousedown then puts
+   * the caret back in that paragraph while core clears the block
+   * selection. Core's mouseup (useSelectionObserver, on the canvas window)
+   * makes the body editable again from that caret, and the next
+   * selectionchange selects the paragraph again, so the press did not
+   * deselect. Bound in the capture phase on the canvas document, so it
+   * runs before core's mouseup. It acts only when no block is selected, so
+   * the paragraph core appends for a press below the content keeps its
+   * caret. The bug is in core; no upstream issue is filed yet.
+   *
+   * @return {void}
+   */
+  function handleCanvasSelectMouseup() {
+    if (!csel.emptyPress) {
+      return;
+    }
+    csel.emptyPress = false;
+    var doc = boundDoc;
+    if (!doc || wp.data.select('core/block-editor').getSelectedBlockClientIds().length) {
+      return;
+    }
+    var selection = doc.defaultView ? doc.defaultView.getSelection() : null;
+    var anchor = selection && selection.rangeCount ? selection.anchorNode : null;
+    var el = anchor && (anchor.nodeType === 1 ? anchor : anchor.parentElement);
+    if (el && el.closest && el.closest('[data-block]')) {
+      selection.removeAllRanges();
     }
   }
 
@@ -3496,6 +3533,7 @@
    */
   function bindCanvasSelect(doc) {
     doc.addEventListener('pointerdown', handleCanvasSelectPointerdown, true);
+    doc.addEventListener('mouseup', handleCanvasSelectMouseup, true);
     doc.addEventListener('click', handleCanvasSelectClick, true);
     doc.addEventListener('keydown', handleCanvasSelectKeydown, true);
     if (!csel.modeBound) {
@@ -3517,7 +3555,9 @@
   function unbindCanvasSelect(doc) {
     cancelCanvasMarquee();
     csel.swallowClick = false;
+    csel.emptyPress = false;
     doc.removeEventListener('pointerdown', handleCanvasSelectPointerdown, true);
+    doc.removeEventListener('mouseup', handleCanvasSelectMouseup, true);
     doc.removeEventListener('click', handleCanvasSelectClick, true);
     doc.removeEventListener('keydown', handleCanvasSelectKeydown, true);
   }
