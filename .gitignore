@@ -10,6 +10,7 @@ playwright-profile/
 build/
 *.zip
 .env
+.wp-env.override.json
 tests/e2e-sr/auth.json
 tests/e2e-sr/rail-prefs-snapshot.json
 tests/e2e-sr/logs/
