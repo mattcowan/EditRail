@@ -2,7 +2,7 @@
 Contributors: matthewneilcowan
 Tags: block editor, toolbar, tools
 Requires at least: 6.5
-Tested up to: 7.1
+Tested up to: 7.2
 Requires PHP: 7.4
 Stable tag: 1.0.6
 License: GPLv2 or later
@@ -68,6 +68,9 @@ Its own preferences and the sets that users shared, and nothing else. The plugin
 7. Toolbar help: what each tool does, and every keyboard shortcut.
 
 == Upgrade Notice ==
+
+= 1.0.6 =
+Update before WordPress 7.2. On 7.2, an armed tool inserts into an empty media block again, the cursor stays in the content after Ctrl+Enter and Escape, and in Firefox a click on empty space clears the block selection.
 
 = 1.0.1 =
 The plugin folder is now editrail. After a zip upgrade, delete the old toolrail folder so two copies do not load. After a git deploy, activate EditRail again once in the Plugins screen. Pinned tools and saved sets are kept.
