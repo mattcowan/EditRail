@@ -30,6 +30,6 @@
     "globals": "^17.14.0",
     "ignore": "^7.0.17",
     "stylelint": "^17.16.0",
-    "stylelint-config-recommended": "^18.0.0"
+    "stylelint-config-recommended": "^19.0.0"
   }
 }
