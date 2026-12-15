@@ -2467,12 +2467,39 @@
     }
   }
 
+  // True while a pressed-state check waits in the microtask queue.
+  var pressedSyncQueued = false;
+
+  /**
+   * Run syncPressed() once for a burst of store changes. The store calls
+   * its listeners once for each change, and a burst (a paste, a bulk
+   * attribute update, an undo) is many changes in one task. Each
+   * syncPressed() asks every registered tool's isActive(), so without
+   * this the rail asks once per change. A microtask runs after the
+   * dispatching code finishes and before the browser paints, so the
+   * pressed state is never one frame late. Forced repaints, and the
+   * public refresh(), still call syncPressed() directly.
+   *
+   * @return {void}
+   */
+  function queuePressedSync() {
+    if (pressedSyncQueued) {
+      return;
+    }
+    pressedSyncQueued = true;
+    Promise.resolve().then(function () {
+      pressedSyncQueued = false;
+      syncPressed();
+    });
+  }
+
   /**
    * Bring the rail up: poll for the editor chrome until mount() succeeds
    * (or 10 seconds pass), then hand over to the mutation observer, and
    * subscribe to the store for pressed-state repaints. The subscriber is
    * wrapped rather than passed by reference, so a store argument can never
-   * read as syncPressed's `force` and defeat the change guard.
+   * read as syncPressed's `force` and defeat the change guard. Pressed
+   * state is checked once per burst of changes (queuePressedSync).
    */
   function start() {
     var tries = 0;
@@ -2489,7 +2516,7 @@
       // Wrapped, not passed by reference: a subscriber must never receive
       // an argument that could read as `force` and defeat the change guard.
       wp.data.subscribe(function () {
-        syncPressed();
+        queuePressedSync();
         onSidebarStoreChange();
         onCanvasSelectStoreChange();
       });

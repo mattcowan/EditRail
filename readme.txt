@@ -4,7 +4,7 @@ Tags: block editor, toolbar, tools
 Requires at least: 6.5
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.0.6
+Stable tag: 1.0.7
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -76,6 +76,10 @@ Update before WordPress 7.2. On 7.2, an armed tool inserts into an empty media b
 The plugin folder is now editrail. After a zip upgrade, delete the old toolrail folder so two copies do not load. After a git deploy, activate EditRail again once in the Plugins screen. Pinned tools and saved sets are kept.
 
 == Changelog ==
+
+= 1.0.7 =
+* The toolbar does less work when the editor makes many changes at once, for example when you paste, undo or change many blocks. It checks which tools are active one time for each group of changes, not one time for each change.
+* On WordPress 6.6 and later, the browser console no longer shows the warning "core/edit-post interface scope is deprecated".
 
 = 1.0.6 =
 * The first time you open the editor on a new account, your changes to the toolbar's tools are kept. Before, the default tools were sometimes not saved during that first visit. If you pinned or unpinned a tool then, the toolbar kept only that change, and the default tools were gone.
