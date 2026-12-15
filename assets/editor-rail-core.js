@@ -1771,6 +1771,10 @@
    * WP 6.6+; 6.5 used 'core/edit-post'. Null when the store is missing,
    * so the caller falls back to the DOM alone.
    *
+   * The 6.5 scope is read only on 6.5. On 6.6+ a read of 'core/edit-post'
+   * logs "core/edit-post interface scope is deprecated", and the old
+   * `a || b` form made that read each time the sidebar was closed.
+   *
    * @return {boolean|null}
    */
   function sidebarStoreOpen() {
@@ -1779,10 +1783,26 @@
       if (!sel || typeof sel.getActiveComplementaryArea !== 'function') {
         return null;
       }
-      return !!(sel.getActiveComplementaryArea('core') || sel.getActiveComplementaryArea('core/edit-post'));
+      if (sel.getActiveComplementaryArea('core')) {
+        return true;
+      }
+      return hasLegacyInterfaceScope() && !!sel.getActiveComplementaryArea('core/edit-post');
     } catch (e) {
       return null;
     }
+  }
+
+  /**
+   * Whether this WordPress still keeps the sidebar under 'core/edit-post'
+   * (6.5). WordPress 6.6 merged the scopes into 'core' and, in the same
+   * release, moved PluginSidebar to wp.editor, so its absence there
+   * identifies 6.5. A return value cannot tell the versions apart: a
+   * closed sidebar and an unknown scope both read as null.
+   *
+   * @return {boolean}
+   */
+  function hasLegacyInterfaceScope() {
+    return !(window.wp && wp.editor && wp.editor.PluginSidebar);
   }
 
   /**
