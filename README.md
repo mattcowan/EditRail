@@ -48,6 +48,8 @@ The PHP files use no feature above 7.4. The JavaScript is ES5 with no build step
 
 `npm run playground` starts a throwaway WordPress in the [Playground CLI](https://wordpress.github.io/wordpress-playground/developers/local-development/wp-playground-cli) with this checkout as the plugin, Typography Stylist installed and pinned to the toolbar, and a demo post open in the editor. `scripts/playground/README.md` describes the blueprint and how it is built. The same blueprint is the plugin's Live Preview on WordPress.org once the plugin is listed.
 
+Run `npm ci` first. The command runs the Playground CLI version in `package-lock.json`, and the site answers on `127.0.0.1` only.
+
 ## Use
 
 Open a post in the editor. The toolbar is on the left edge. `readme.txt` describes every control. In short:

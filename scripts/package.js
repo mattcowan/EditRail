@@ -9,12 +9,15 @@
  * Usage:
  *   node scripts/package.js          # build zip, remove the staging dir
  *   node scripts/package.js --keep   # keep build/editrail/ for inspection
+ *   node scripts/package.js --allow-untracked
+ *                                    # also ship files that git does not track
  *
  * There is no build step: the plugin ships its source JS/CSS as-is (no
  * minification, no bundling), so a clean checkout is already packageable.
  */
 const fs = require('fs');
 const path = require('path');
+const { spawnSync } = require('child_process');
 // archiver 8 is an ES module with named exports (ZipArchive, TarArchive,
 // ...); the archiver('zip', ...) factory is gone. require() of an ES
 // module needs Node 20.19+ or 22.12+.
@@ -27,6 +30,7 @@ const buildDir = path.join(rootDir, 'build');
 const distDir = path.join(buildDir, pluginSlug);
 const zipFile = path.join(rootDir, `${pluginSlug}.zip`);
 const keepStaging = process.argv.includes('--keep');
+const allowUntracked = process.argv.includes('--allow-untracked');
 
 const distignorePath = path.join(rootDir, '.distignore');
 if (!fs.existsSync(distignorePath)) {
@@ -86,8 +90,23 @@ if (fs.existsSync(zipFile)) {
 
 console.log('Staging production files (.distignore-driven)...');
 let fileCount = 0;
+const stagedFiles = [];
 copyTree(rootDir, '');
 console.log(`Staged ${fileCount} files`);
+
+// .distignore is a list of what NOT to ship, and the walk above reads the
+// working tree, not git. A file that is in neither list (a local .npmrc
+// or auth.json with a token, an editor folder, a debug.log) would go into
+// the zip. A clean CI checkout has no such file; a developer's checkout
+// can. So every staged file must be one that git tracks.
+const untracked = untrackedFiles(stagedFiles);
+if (untracked.length > 0 && !allowUntracked) {
+  console.error('Cannot package: these files would ship, but git does not track them:');
+  untracked.forEach((rel) => console.error(`  - ${rel}`));
+  console.error('Add each one to git or to .distignore, or delete it. To ship them as they are, pass --allow-untracked.');
+  fs.rmSync(buildDir, { recursive: true, force: true });
+  process.exit(1);
+}
 
 console.log('Creating zip...');
 const output = fs.createWriteStream(zipFile);
@@ -141,6 +160,25 @@ function copyTree(absDir, relBase) {
       fs.mkdirSync(path.dirname(destPath), { recursive: true });
       fs.copyFileSync(path.join(absDir, entry.name), destPath);
       fileCount++;
+      stagedFiles.push(rel);
     }
   }
+}
+
+/**
+ * The staged files that git does not track. Empty when this is not a git
+ * checkout or git is not installed (a source download): there is no list
+ * to compare with, and the build goes on with a warning.
+ *
+ * @param {string[]} relFiles Paths relative to the repo root, with "/".
+ * @return {string[]} The untracked ones.
+ */
+function untrackedFiles(relFiles) {
+  const result = spawnSync('git', ['ls-files', '-z'], { cwd: rootDir, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  if (result.error || result.status !== 0) {
+    console.warn('! Could not list the files git tracks; the check for untracked files did not run.');
+    return [];
+  }
+  const tracked = new Set(result.stdout.split('\0').filter(Boolean));
+  return relFiles.filter((rel) => !tracked.has(rel));
 }

@@ -13,7 +13,7 @@ Typography Stylist's picker lists fonts from the WordPress Font Library, and cho
 
 ## Try it
 
-- `npm run playground` runs the demo against this checkout in the Playground CLI (Node 20.18+). Open the URL it prints.
+- `npm run playground` runs the demo against this checkout in the Playground CLI (Node 20.18+). Run `npm ci` first: the script runs the CLI version in `package-lock.json`, not the newest release. The server listens on `127.0.0.1` only. Open the URL it prints.
 - `npm run playground:url` prints a playground.wordpress.net link that installs the plugin from the latest GitHub Release zip. The zip must be public: the URL only works while the repository is public, or with `--zip=<other public url>`.
 - The committed `blueprint.json` installs the plugin by its WordPress.org slug. That resolves only once the plugin is listed. WordPress.org syncs `.wordpress-org/` into the plugin's SVN assets; a committer then turns the Live Preview on from the plugin's Advanced view.
 
