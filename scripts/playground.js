@@ -23,8 +23,8 @@
  *     Run the same demo against THIS checkout with the Playground CLI
  *     from node_modules (run `npm ci` first): the checkout is mounted as
  *     the plugin and activated in place of the slug install. The server
- *     listens on 127.0.0.1 only. Needs Node 20.18+; downloads WordPress
- *     once.
+ *     listens on 127.0.0.1 only. The locked CLI's packages declare Node
+ *     24.18+ and npm 11.16+; downloads WordPress once.
  *
  *   node scripts/playground.js url [--zip=<url>]
  *     Print a playground.wordpress.net link that installs the plugin
@@ -165,12 +165,19 @@ function local() {
   // whatever was published last, minutes old or not, outside the lockfile.
   // Node runs the CLI's own entry file, so no shell is involved on any
   // platform.
-  let cliEntry;
+  let cliPackage;
   try {
-    const cliPackage = require.resolve('@wp-playground/cli/package.json');
-    cliEntry = path.join(path.dirname(cliPackage), require(cliPackage).bin['wp-playground-cli']);
+    cliPackage = require.resolve('@wp-playground/cli/package.json');
   } catch {
     console.error('x @wp-playground/cli is not installed. Run: npm ci');
+    process.exit(1);
+  }
+  // `bin` is a string or a map; 3.1.68 has { "wp-playground-cli": "wp-playground.js" }.
+  const bin = require(cliPackage).bin;
+  const binFile = typeof bin === 'string' ? bin : bin && bin['wp-playground-cli'];
+  const cliEntry = binFile ? path.join(path.dirname(cliPackage), binFile) : '';
+  if (!cliEntry || !fs.existsSync(cliEntry)) {
+    console.error(`x @wp-playground/cli has no "wp-playground-cli" entry file (bin: ${JSON.stringify(bin)}). Its package layout changed: update scripts/playground.js.`);
     process.exit(1);
   }
   // Paths RELATIVE to the repo root, with the root as the working

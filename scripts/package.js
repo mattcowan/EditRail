@@ -166,9 +166,11 @@ function copyTree(absDir, relBase) {
 }
 
 /**
- * The staged files that git does not track. Empty when this is not a git
- * checkout or git is not installed (a source download): there is no list
- * to compare with, and the build goes on with a warning.
+ * The staged files that git does not track. In a source download (no .git)
+ * there is no list to compare with: the build goes on with a warning. In a
+ * git checkout (.git is a folder, or a file in a worktree) a failed git call
+ * stops the build, because the check would otherwise pass without running;
+ * --allow-untracked builds anyway.
  *
  * @param {string[]} relFiles Paths relative to the repo root, with "/".
  * @return {string[]} The untracked ones.
@@ -176,6 +178,13 @@ function copyTree(absDir, relBase) {
 function untrackedFiles(relFiles) {
   const result = spawnSync('git', ['ls-files', '-z'], { cwd: rootDir, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
   if (result.error || result.status !== 0) {
+    const reason = result.error ? result.error.message : String(result.stderr || '').trim();
+    if (fs.existsSync(path.join(rootDir, '.git')) && !allowUntracked) {
+      console.error(`Cannot package: this is a git checkout, but git could not list its files (${reason}).`);
+      console.error('Fix git (for example safe.directory), or pass --allow-untracked to build without the check.');
+      fs.rmSync(buildDir, { recursive: true, force: true });
+      process.exit(1);
+    }
     console.warn('! Could not list the files git tracks; the check for untracked files did not run.');
     return [];
   }
