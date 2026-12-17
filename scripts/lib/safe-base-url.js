@@ -27,7 +27,11 @@ function isLocalHost(hostname) {
   const h = String(hostname || '').toLowerCase().replace(/^\[|\]$/g, '');
   if (!h) return false;
   if (h === 'localhost' || h === '::1' || h === '0.0.0.0') return true;
-  if (/^127\./.test(h) || /^10\./.test(h) || /^192\.168\./.test(h) || /^172\.(1[6-9]|2\d|3[01])\./.test(h) || /^169\.254\./.test(h)) return true;
+  // Private and loopback ranges apply to IPv4 literals only. A public name
+  // such as 10.example.com starts with "10." and is not a local host.
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(h)) {
+    return /^127\./.test(h) || /^10\./.test(h) || /^192\.168\./.test(h) || /^172\.(1[6-9]|2\d|3[01])\./.test(h) || /^169\.254\./.test(h);
+  }
   if (!h.includes('.')) return true; // dotless intranet / hosts-file name
   return /\.(local|test|localhost|internal|lan|home|example)$/.test(h);
 }

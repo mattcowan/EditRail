@@ -28,6 +28,12 @@ test.describe('login URL check (scripts/lib/safe-base-url.js)', () => {
     ['example.com', 'wp.example.org', '8.8.8.8', '172.32.0.1', ''].forEach((h) => {
       expect(isLocalHost(h), h).toBe(false);
     });
+    // Public names that start like a private range: the ranges apply to IPv4
+    // literals only.
+    ['10.example.com', '127.evil.example.com', '192.168.evil.example.com', '172.16.attacker.io', '169.254.example.net'].forEach((h) => {
+      expect(isLocalHost(h), h).toBe(false);
+    });
+    expect(() => assertSafeBaseUrl('http://10.example.com/wp', 'TOOLRAIL_URL')).toThrow(/plain HTTP for a non-local host \(10\.example\.com\)/);
 
     expect(() => assertSafeBaseUrl('http://localhost:8888', 'TOOLRAIL_URL')).not.toThrow();
     expect(() => assertSafeBaseUrl('https://wp.example.org', 'TOOLRAIL_URL')).not.toThrow();

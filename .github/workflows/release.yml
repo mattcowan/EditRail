@@ -40,11 +40,16 @@ jobs:
           # credentialed third-party deploy step. The release upload
           # authenticates through GH_TOKEN in its own env, not git.
           persist-credentials: false
+      # No `cache: npm` and no `npm ci` before the deploy. The two guards
+      # below use only Node built-ins, and the deploy step copies this
+      # workspace to WordPress.org SVN (everything .distignore does not
+      # exclude). A dependency that runs code during `npm ci` could add or
+      # change a file here, or write to GITHUB_ENV or GITHUB_PATH, before
+      # the step that holds the SVN password. The pre-release path installs
+      # the dependencies later, after its guard, with lifecycle scripts off.
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
-          cache: npm
-      - run: npm ci
 
       # Fail BEFORE touching SVN if the plugin header, TOOLRAIL_VERSION,
       # readme Stable tag and package.json do not match the release tag.
@@ -96,6 +101,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
 
       # ----- Pre-releases (beta): zip only, wp.org untouched -----
+      # scripts/package.js needs archiver and ignore. Neither needs a
+      # lifecycle script: the only install script in the lockfile belongs
+      # to fs-ext-extra-prebuilt (under @wordpress/env), which this job
+      # does not use.
+      - name: Install the packaging dependencies (pre-release)
+        if: ${{ github.event.release.prerelease }}
+        run: npm ci --ignore-scripts
       - name: Package beta zip
         if: ${{ github.event.release.prerelease }}
         run: npm run package

@@ -20,9 +20,11 @@
  *     write (CI runs this).
  *
  *   node scripts/playground.js local [--port=9400]
- *     Run the same demo against THIS checkout with the Playground CLI:
- *     the checkout is mounted as the plugin and activated in place of
- *     the slug install. Needs Node 20.18+; downloads WordPress once.
+ *     Run the same demo against THIS checkout with the Playground CLI
+ *     from node_modules (run `npm ci` first): the checkout is mounted as
+ *     the plugin and activated in place of the slug install. The server
+ *     listens on 127.0.0.1 only. The locked CLI's packages declare Node
+ *     24.18+ and npm 11.16+; downloads WordPress once.
  *
  *   node scripts/playground.js url [--zip=<url>]
  *     Print a playground.wordpress.net link that installs the plugin
@@ -146,8 +148,7 @@ function check() {
  */
 function local() {
   // The port is the one value from the command line that reaches the
-  // shell (npx is a .cmd on Windows, so spawnSync runs through cmd.exe,
-  // which parses metacharacters in arguments). An integer or nothing.
+  // CLI. An integer or nothing.
   const port = flags.port === undefined ? 9400 : Number(flags.port);
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
     console.error('x --port must be a whole number from 1 to 65535.');
@@ -158,24 +159,44 @@ function local() {
   fs.mkdirSync(outDir, { recursive: true });
   const localFile = path.join(outDir, 'blueprint.local.json');
   fs.writeFileSync(localFile, render(bp));
+  // The CLI is the copy in node_modules, at the version in
+  // package-lock.json (a devDependency, so Dependabot and its cooldown
+  // cover it). It is not `npx @wp-playground/cli@latest`: that ran
+  // whatever was published last, minutes old or not, outside the lockfile.
+  // Node runs the CLI's own entry file, so no shell is involved on any
+  // platform.
+  let cliPackage;
+  try {
+    cliPackage = require.resolve('@wp-playground/cli/package.json');
+  } catch {
+    console.error('x @wp-playground/cli is not installed. Run: npm ci');
+    process.exit(1);
+  }
+  // `bin` is a string or a map; 3.1.68 has { "wp-playground-cli": "wp-playground.js" }.
+  const bin = require(cliPackage).bin;
+  const binFile = typeof bin === 'string' ? bin : bin && bin['wp-playground-cli'];
+  const cliEntry = binFile ? path.join(path.dirname(cliPackage), binFile) : '';
+  if (!cliEntry || !fs.existsSync(cliEntry)) {
+    console.error(`x @wp-playground/cli has no "wp-playground-cli" entry file (bin: ${JSON.stringify(bin)}). Its package layout changed: update scripts/playground.js.`);
+    process.exit(1);
+  }
   // Paths RELATIVE to the repo root, with the root as the working
   // directory: the CLI splits --mount on ":", so an absolute Windows
-  // path ("C:\...") reads as a drive letter and nothing, and a path with
-  // spaces would need shell quoting on Windows (where npx is a .cmd and
-  // needs a shell).
-  const args = [
-    '-y',
-    '@wp-playground/cli@latest',
+  // path ("C:\...") reads as a drive letter and nothing.
+  const cliArgs = [
     'server',
     `--blueprint=${path.relative(rootDir, localFile).split(path.sep).join('/')}`,
     '--mount=.:/wordpress/wp-content/plugins/editrail',
     `--port=${port}`,
   ];
-  console.log('npx ' + args.join(' '));
-  const result = spawnSync(process.platform === 'win32' ? 'npx.cmd' : 'npx', args, {
+  // The preload keeps the server on 127.0.0.1 (see the file's header).
+  // The demo logs in every visitor as the administrator, and the mount
+  // above is this checkout, read-write.
+  const args = ['--require', path.join(__dirname, 'lib', 'loopback-only.js'), cliEntry, ...cliArgs];
+  console.log('wp-playground-cli ' + cliArgs.join(' ') + '  (127.0.0.1 only)');
+  const result = spawnSync(process.execPath, args, {
     cwd: rootDir,
     stdio: 'inherit',
-    shell: process.platform === 'win32',
   });
   process.exit(result.status === null ? 1 : result.status);
 }

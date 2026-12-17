@@ -24,6 +24,7 @@
     "@guidepup/playwright": "^0.21.0",
     "@playwright/test": "^1.65.1",
     "@wordpress/env": "^12.2.0",
+    "@wp-playground/cli": "^3.1.68",
     "archiver": "^8.0.0",
     "dotenv": "^18.0.10",
     "eslint": "^10.16.0",
