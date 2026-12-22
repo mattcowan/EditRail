@@ -20,7 +20,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
-    "@guidepup/guidepup": "^0.40.0",
+    "@guidepup/guidepup": "^0.41.0",
     "@guidepup/playwright": "^0.21.0",
     "@playwright/test": "^1.65.1",
     "@wordpress/env": "^12.2.0",
