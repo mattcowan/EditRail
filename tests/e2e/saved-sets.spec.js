@@ -362,6 +362,19 @@ test.describe('a saved set for each post type (#94)', () => {
   test('loads after a late preferences attach on a fresh browser', async ({ page }) => {
     await recordMessages(page);
     await openNewPost(page);
+    // Core makes the late read only up to WordPress 7.1. From 7.2, core's
+    // persistence layer starts from an empty object when no data is
+    // preloaded and never reads the account over REST, so the late attach
+    // this test pins cannot happen there (#162). The skip comes before the
+    // page below opens, because on 7.2 that page does harm: its first save
+    // writes its almost empty store over the whole account. The welcome
+    // guide was then on again, and its overlay took the clicks of the tests
+    // after this one (#183). The version is in the admin body class
+    // branch-X-Y. On an older WordPress, a missing read is a fault, and the
+    // test fails.
+    const branch = await page.evaluate(() => (document.body.className.match(/\bbranch-(\d+)-(\d+)\b/) || []).slice(1).map(Number));
+    const noLateRead = branch.length === 2 && (branch[0] > 7 || (branch[0] === 7 && branch[1] >= 2));
+    test.skip(noLateRead, 'This WordPress makes no late preferences read (WordPress 7.2 and later), so there is no late attach to test.');
     await seedSets(page, { [MAP_KEY]: JSON.stringify({ page: { own: 'Layout' } }) });
 
     // A fresh account's path through core: no preloaded preferences and
@@ -397,21 +410,6 @@ test.describe('a saved set for each post type (#94)', () => {
     });
 
     await openNewItem(page, 'page');
-    // Core makes the late read only up to WordPress 7.1. From 7.2, core's
-    // persistence layer starts from an empty object when no data is
-    // preloaded and never reads the account over REST, so the late attach
-    // this test pins cannot happen there (#162). The read starts when the
-    // preferences store is made, long before the rail is up, so a short
-    // wait is enough to tell. Where the read happens, the test is unchanged.
-    // The skip is for 7.2 and later only (the admin body class branch-X-Y):
-    // on an older WordPress, a missing read is a fault, and the test fails.
-    await expect.poll(() => attachRead, { timeout: 3000 }).toBe(true).catch(() => {});
-    const branch = await page.evaluate(() => (document.body.className.match(/\bbranch-(\d+)-(\d+)\b/) || []).slice(1).map(Number));
-    const noLateRead = branch.length === 2 && (branch[0] > 7 || (branch[0] === 7 && branch[1] >= 2));
-    if (!attachRead && noLateRead) {
-      await page.unrouteAll({ behavior: 'wait' });
-      test.skip(true, 'This WordPress makes no late preferences read (WordPress 7.2 and later), so there is no late attach to test.');
-    }
     await expect.poll(() => renderedPins(page)).toEqual(LAYOUT);
     expect(attachRead).toBe(true);
     await expect.poll(() => said(page)).toContain('snackbar: Loaded the set "Layout" for Pages.');
@@ -520,7 +518,14 @@ test.describe('a saved set for each post type (#94)', () => {
   ]) {
     test(`a bad entry (${label}) does not stop the editor or change the pins`, async ({ page }) => {
       const errors = [];
-      page.on('pageerror', (e) => errors.push(e.message));
+      page.on('pageerror', (e) => {
+        // Not an exception: WebKit reports each request that is canceled
+        // when the test leaves the first page this way. They are core's
+        // (authors, templates, notes), a different one each time.
+        if (!/due to access control checks\.$/.test(e.message)) {
+          errors.push(e.message);
+        }
+      });
       await recordMessages(page);
       await openNewPost(page);
       await seedSets(page, { [MAP_KEY]: value });

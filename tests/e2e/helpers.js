@@ -202,9 +202,11 @@ async function waitForAccountSaves(contexts, timeoutMs) {
   const apis = new Map();
   let restReads = 0;
   let pending = [];
+  let lastWhole = null;
   for (;;) {
     pending = [];
     let unanswered = false;
+    let readFailed = false;
     for (const context of contexts) {
       const pages = context.pages().filter((p) => !p.isClosed());
       let saved = null;
@@ -248,6 +250,7 @@ async function waitForAccountSaves(contexts, timeoutMs) {
       } catch (e) {
         // The page closed under us, or one read failed; the next pass
         // decides.
+        readFailed = true;
       }
       const stampsNow = copiesNow ? JSON.stringify(copiesNow.map((c) => [c.key, c.stamp])) : null;
       const movedOn = stampsNow !== JSON.stringify(saved.copies.map((c) => [c.key, c.stamp]));
@@ -261,8 +264,16 @@ async function waitForAccountSaves(contexts, timeoutMs) {
     // that could still save (a page that never loaded one, or one that
     // hangs; the test's own result reports that).
     const answered = !unanswered || Date.now() - started >= UNANSWERED_MS;
-    if ((!pending.length && answered) || Date.now() >= deadline) {
-      return { waitedMs: Date.now() - started, restReads, pending, unanswered };
+    // The deadline can cut the last pass short. A cut page read left
+    // `pending` empty, so a save that never landed passed or failed by
+    // chance (#162). What the last whole pass found stands instead.
+    const whole = !unanswered && !readFailed;
+    if (whole) {
+      lastWhole = pending;
+    }
+    const late = Date.now() >= deadline;
+    if (late || (!pending.length && answered)) {
+      return { waitedMs: Date.now() - started, restReads, pending: late && lastWhole ? lastWhole : pending, unanswered };
     }
     await new Promise((r) => setTimeout(r, 250));
   }
@@ -422,6 +433,44 @@ async function dropNewerCorePrefsCopy(page) {
  */
 
 /**
+ * Close core's welcome guide when the account shows it. Call it once the
+ * rail is up: the preferences store has then loaded.
+ *
+ * It waits for the guide only when the account will show it. Closing it
+ * once saves that choice in the account, so on every later load a blind
+ * 4 s wait found nothing: about 4 s on each of ~200 loads, close to half
+ * of the CI run (measured on wp-env, 2026-10-14). WordPress 7.1 and 7.2
+ * keep the guide in `core/edit-post` (edit-post.js); `core` is read too in
+ * case a later release moves it.
+ *
+ * auth.setup.js turns the guide off for the run, but a later write of the
+ * account can lose that choice, and the guide's overlay then takes every
+ * click on the page (#183). Core closes the guide itself when another
+ * dialog opens ("Choose a pattern"), so a guide that goes away here before
+ * the click is not an error. A guide that stays open is.
+ *
+ * @param {import('@playwright/test').Page} page A page with the editor open.
+ * @return {Promise<void>}
+ */
+async function closeWelcomeGuide(page) {
+  const guideDue = await page.evaluate(() => {
+    const prefs = window.wp.data.select('core/preferences');
+    return prefs.get('core', 'welcomeGuide') === true || prefs.get('core/edit-post', 'welcomeGuide') === true;
+  });
+  if (!guideDue) {
+    return;
+  }
+  const guide = page.locator('.edit-post-welcome-guide');
+  try {
+    await guide.waitFor({ state: 'visible', timeout: 4000 });
+    await guide.locator('.components-modal__header button[aria-label="Close"]').click({ timeout: 4000 });
+  } catch (e) {
+    /* The guide did not come, or core closed it. The check below decides. */
+  }
+  await expect(guide).toHaveCount(0);
+}
+
+/**
  * Open a new post with the rail on its test start state (resetRailPrefs()).
  *
  * Each test has a new browser context, so the first load boots on the
@@ -481,26 +530,8 @@ async function openNewPost(page, opts) {
 
   await expect(page.locator('#toolrail-rail')).toBeVisible({ timeout: 20000 });
 
-  // Dismiss core's welcome guide, but wait for it only when the account
-  // will show it. Closing it once saves that choice in the account, so on
-  // every later load a blind 4 s wait found nothing: about 4 s on each of
-  // ~200 loads, close to half of the CI run (measured on wp-env,
-  // 2026-10-14). The rail is up, so the stores have loaded. WordPress 7.1
-  // keeps the guide in `core/edit-post` (edit-post.js); `core` is read too
-  // in case a later release moves it.
-  const guideDue = await page.evaluate(() => {
-    const prefs = window.wp.data.select('core/preferences');
-    return prefs.get('core', 'welcomeGuide') === true || prefs.get('core/edit-post', 'welcomeGuide') === true;
-  });
-  if (guideDue) {
-    const closeModal = page.locator('.components-modal__header button[aria-label="Close"]');
-    try {
-      await closeModal.waitFor({ state: 'visible', timeout: 4000 });
-      await closeModal.click();
-    } catch (e) {
-      /* No modal — fine. */
-    }
-  }
+  // The rail is up, so the stores have loaded.
+  await closeWelcomeGuide(page);
 
   // Give the pattern catalog up to 4 s to arrive, then go on regardless.
   // Its first arrival rebuilds an open settings dialog once, by design,
@@ -811,6 +842,7 @@ function said(page) {
 /**
  * Open a new item of a post type ('post', 'page', …) with the rail up, on
  * the account as it is (no reset: call openNewPost() first for that).
+ * Core's welcome guide is closed when it shows (closeWelcomeGuide()).
  *
  * Core offers starter patterns in a modal ("Choose a pattern") on a new
  * item when the theme has patterns for its post type. It takes focus,
@@ -818,6 +850,12 @@ function said(page) {
  * block patterns have loaded, so for a page this waits for them, and then
  * closes the modal when it came, unless `keepChooser` is set. Closing it
  * changes no preference value (core writes back the default, true).
+ *
+ * On a slow machine the modal can come more than 3 s after the patterns.
+ * The test then went on without it, and its overlay took the next click
+ * (#183, seen in WebKit). So this asks the stores first whether core will
+ * open it (the condition in StartPageOptions and useStartPatterns() in
+ * core's editor package), and waits longer when it will.
  *
  * @param {import('@playwright/test').Page} page     A page of the test.
  * @param {string}                          postType The post type slug.
@@ -829,6 +867,7 @@ async function openNewItem(page, postType, opts) {
   await page.goto('/wp-admin/post-new.php' + (postType === 'post' ? '' : '?post_type=' + postType));
   await expect(page.locator('#toolrail-rail')).toBeVisible({ timeout: 20000 });
   await page.waitForFunction(() => window.toolrail.prefs.isReady());
+  await closeWelcomeGuide(page);
   if (postType !== 'page') {
     return { chooser: false };
   }
@@ -837,9 +876,16 @@ async function openNewItem(page, postType, opts) {
     null,
     { timeout: 15000 }
   ).catch(() => {});
+  const chooserDue = await page.evaluate((type) => {
+    const { select } = window.wp.data;
+    return select('core/preferences').get('core', 'enableChoosePatternModal') !== false
+      && (select('core').getBlockPatterns() || []).some((pattern) =>
+        (pattern.blockTypes || []).includes('core/post-content')
+        && (!pattern.postTypes || pattern.postTypes.includes(type)));
+  }, postType);
   const chooser = page.getByRole('dialog', { name: 'Choose a pattern' });
   try {
-    await chooser.waitFor({ state: 'visible', timeout: 3000 });
+    await chooser.waitFor({ state: 'visible', timeout: chooserDue ? 15000 : 3000 });
   } catch (e) {
     return { chooser: false }; // No starter patterns on this site.
   }
