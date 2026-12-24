@@ -24,6 +24,9 @@ const h = require('./helpers');
  * failed on "NVDA is already running" before it opened a page (2026-12-23).
  * A second stop() finishes the job. When NVDA is stopped already, stop()
  * throws at once, and that is the usual case here.
+ *
+ * Change the options here, not with test.use(): that replaces the function
+ * below, and the stop() goes with it.
  */
 const test = nvdaTest.extend({
   // The nvda fixture asks for these options before it starts NVDA.
