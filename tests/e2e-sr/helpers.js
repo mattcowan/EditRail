@@ -16,7 +16,11 @@
  */
 const fs = require('fs');
 const path = require('path');
-const { WindowsKeyCodes, WindowsModifiers } = require('@guidepup/guidepup');
+const { execFile } = require('child_process');
+// The same canvas waits and the same click as the e2e suite (#155), so the
+// two suites cannot drift apart again. Only plain helpers are taken: these
+// journeys use nvdaTest, not the e2e suite's own `test`.
+const { waitForCanvas, clickBelowContent } = require('../e2e/helpers');
 
 // Not under test-results: Playwright wipes that folder at the start of every run.
 const LOG_DIR = path.resolve(__dirname, 'logs');
@@ -24,21 +28,20 @@ const LOG_DIR = path.resolve(__dirname, 'logs');
 const delay = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /**
- * Open a fresh post in the block editor, dismiss the welcome guide, and
- * install the window.__qa helpers (see qa-helpers.js).
+ * Open a fresh post in the block editor, wait for its canvas, and install
+ * the window.__qa helpers (see qa-helpers.js). global-setup.js has turned
+ * core's welcome guide off, so no dialog covers the page.
+ *
+ * The helpers go in as an init script, so they are there again after a
+ * reload. As a script tag they were lost when a journey reloaded the page
+ * to reset the pins, and the cleanup then left its draft on the site.
  */
 async function openNewPost(page) {
+  await page.addInitScript({ path: path.join(__dirname, 'qa-helpers.js') });
   await page.goto('/wp-admin/post-new.php', { waitUntil: 'load' });
   await page.waitForSelector('iframe[name="editor-canvas"]', { timeout: 60000 });
-  await page.waitForTimeout(2000);
-  await page.evaluate(() => {
-    try {
-      const prefs = wp.data.select('core/preferences');
-      if (prefs.get('core/edit-post', 'welcomeGuide')) wp.data.dispatch('core/preferences').set('core/edit-post', 'welcomeGuide', false);
-      if (prefs.get('core', 'welcomeGuide')) wp.data.dispatch('core/preferences').set('core', 'welcomeGuide', false);
-    } catch (e) { /* preferences store shape differs by WP version */ }
-  });
-  await page.addScriptTag({ path: path.join(__dirname, 'qa-helpers.js') });
+  // The iframe element comes before its blocks (#155).
+  await waitForCanvas(page);
 }
 
 /**
@@ -63,7 +66,7 @@ function compactName(text) {
  * (#143). The page must be the editor (openNewPost()), because the site
  * name comes from wp.apiFetch.
  *
- * @return {Promise<{test: function(string): boolean, wanted: string}>}
+ * @return {Promise<{test: function(string): boolean, wanted: string, siteName: string}>}
  */
 async function testWindowCheck(page) {
   const siteName = await page.evaluate(async () => {
@@ -82,7 +85,34 @@ async function testWindowCheck(page) {
       return compact.endsWith(browser) && compact.includes(site);
     },
     wanted: `"${siteName}" in a title that ends with "${TEST_BROWSER_NAME}"`,
+    siteName,
   };
+}
+
+/**
+ * Ask Windows to put the test browser's window in front (#168).
+ *
+ * page.bringToFront() selects the tab, but on Windows it does not raise the
+ * browser over another application. raise-window.ps1 raises only a window
+ * that passes the same title rule as testWindowCheck(). It never throws:
+ * the title that NVDA reads next decides, and the text returned here says
+ * what happened when that check fails.
+ *
+ * @param {string} siteName The test site's name.
+ * @return {Promise<string>} What the script did.
+ */
+function raiseTestWindow(siteName) {
+  const powershell = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const args = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', path.join(__dirname, 'raise-window.ps1')];
+  const env = { ...process.env, EDITRAIL_SR_SITE: siteName, EDITRAIL_SR_BROWSER: TEST_BROWSER_NAME };
+  return new Promise((resolve) => {
+    execFile(powershell, args, { env, windowsHide: true, timeout: 20000 }, (error, stdout, stderr) => {
+      const said = String(stdout || '').trim();
+      resolve(error || !said
+        ? `raise-window.ps1 failed: ${String(stderr || (error && error.message) || 'no output').trim().slice(0, 300)}`
+        : said);
+    });
+  });
 }
 
 /**
@@ -90,17 +120,26 @@ async function testWindowCheck(page) {
  *
  * Guidepup's own navigateToWebContent() does this too, but it also clicks
  * the page body (which has hung in headed Firefox) and presses Ctrl+Home.
- * This version only checks the window title through NVDA and Alt+Esc-cycles
- * applications until NVDA reads the title of the test browser's window
- * (testWindowCheck()).
+ * This version raises the test browser's window (raiseTestWindow()), then
+ * checks the title of the window in front through NVDA (testWindowCheck()).
+ * Only that title lets a journey go on. The one key it sends before then is
+ * NVDA's own command to read the title.
+ *
+ * It tries more than once, because another application can take the front
+ * between the raise and the check. It does not press Alt+Esc to look for
+ * the window, as it did before #168: that key goes to the other
+ * application, changes the order of the open windows, and could stop on
+ * one of them.
  */
 async function focusBrowser(page, nvda) {
   const wanted = await testWindowCheck(page);
   await page.bringToFront();
-  await delay(300);
   const seen = [];
+  const raises = [];
   let focused = false;
-  for (let i = 0; i < 8; i++) {
+  for (let i = 0; i < 4; i++) {
+    raises.push(await raiseTestWindow(wanted.siteName));
+    await delay(300);
     await nvda.perform(nvda.keyboardCommands.reportTitle);
     const title = await nvda.lastSpokenPhrase();
     seen.push(title);
@@ -108,13 +147,12 @@ async function focusBrowser(page, nvda) {
       focused = true;
       break;
     }
-    await nvda.perform({ keyCode: [WindowsKeyCodes.Escape], modifiers: [WindowsModifiers.Alt] }, { capture: false });
     await delay(500);
   }
   if (!focused) {
     // Never carry on: every later keystroke would land in whatever
     // application is in the foreground instead of the browser.
-    throw new Error(`Could not bring Firefox to the front for NVDA. Wanted ${wanted.wanted}. Titles seen: ${JSON.stringify(seen)}`);
+    throw new Error(`Could not bring Firefox to the front for NVDA. Wanted ${wanted.wanted}. Titles seen: ${JSON.stringify(seen)}. Raising the window: ${JSON.stringify(raises)}`);
   }
   await nvda.clearSpokenPhraseLog();
   return seen;
@@ -164,29 +202,6 @@ async function saveSpeechLog(nvda, name, extra) {
     JSON.stringify({ name, recordedAt: new Date().toISOString(), phrases: log, ...(extra || {}) }, null, 2)
   );
   return log;
-}
-
-/**
- * Click the canvas in the empty space below the title and the blocks,
- * measured at run time, the same as clickBelowContent() in
- * tests/e2e/helpers.js. A fixed point (y = 500) was off the content on a
- * new site with a short theme: it landed on <html>, and Playwright did not
- * click (#146).
- */
-async function clickBelowContent(page) {
-  const body = page.frameLocator('iframe[name="editor-canvas"]').locator('body');
-  const y = await body.evaluate((el) => {
-    let bottom = 0;
-    el.querySelectorAll('.editor-post-title, .editor-post-title__input, .is-root-container > [data-block]')
-      .forEach((node) => {
-        bottom = Math.max(bottom, node.getBoundingClientRect().bottom);
-      });
-    // Body-relative, and inside the iframe's viewport, so no scroll moves
-    // the measured edges before the click.
-    const inBody = bottom - el.getBoundingClientRect().top + 80;
-    return Math.min(inBody, el.ownerDocument.documentElement.clientHeight - 20);
-  });
-  await body.click({ position: { x: 300, y: Math.round(y) } });
 }
 
 /** Describe document.activeElement (tag, className, id, aria-label, data-tool, text). */
@@ -270,7 +285,9 @@ module.exports = {
   delay,
   openNewPost,
   testWindowCheck,
+  raiseTestWindow,
   focusBrowser,
+  waitForCanvas,
   clickBelowContent,
   ensureFocusMode,
   describeFocus,

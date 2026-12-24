@@ -11,7 +11,7 @@ const { chromium } = require('@playwright/test');
 // The plain-HTTP rule is shared with scripts/screenshots.js and the e2e
 // login, so all three refuse the same hosts with the same message.
 const { assertSafeBaseUrl, assertSafeLoginPage } = require('../../scripts/lib/safe-base-url');
-const { snapshotRailPrefs } = require('../e2e/prefs-account');
+const { snapshotRailPrefs, turnOffWelcomeGuide } = require('../e2e/prefs-account');
 
 module.exports = async () => {
   const baseURL = process.env.WP_BASE_URL || 'http://localhost:8888';
@@ -43,6 +43,11 @@ module.exports = async () => {
     // Save the account's own rail settings before any journey changes them.
     // Global setup and teardown both run in the runner process.
     await snapshotRailPrefs(baseURL, path.join(__dirname, 'auth.json'), process.pid, '[editrail test:sr]');
+    // Then core's welcome guide, on the account, the same as the e2e suite.
+    // The journeys turned it off in the page's store before, and the
+    // reload that follows could lose that save: on a new account the guide
+    // came back and covered the canvas (#155).
+    await turnOffWelcomeGuide(baseURL, path.join(__dirname, 'auth.json'));
   } finally {
     // Always, or a failed login leaves a headless Chromium running until
     // the process exits (PR #35 review).

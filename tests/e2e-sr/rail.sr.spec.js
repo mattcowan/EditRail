@@ -10,12 +10,31 @@
  * state with wp.data. Run with `npm run test:sr`; do not touch the
  * keyboard while it runs.
  */
-const { nvdaTest: test } = require('@guidepup/playwright');
+const { nvdaTest } = require('@guidepup/playwright');
 const { expect } = require('@playwright/test');
-const { WindowsKeyCodes, WindowsModifiers } = require('@guidepup/guidepup');
+const { nvda: guidepupNvda, WindowsKeyCodes, WindowsModifiers } = require('@guidepup/guidepup');
 const h = require('./helpers');
 
-test.use({ nvdaStartOptions: { capture: true } });
+/**
+ * nvdaTest with the options of these journeys, and with NVDA stopped before
+ * each one.
+ *
+ * Guidepup's stop() clears its "started" flag only after its last step. When
+ * an earlier step throws, the nvda fixture hides that, and the next journey
+ * failed on "NVDA is already running" before it opened a page (2026-12-23).
+ * A second stop() finishes the job. When NVDA is stopped already, stop()
+ * throws at once, and that is the usual case here.
+ *
+ * Change the options here, not with test.use(): that replaces the function
+ * below, and the stop() goes with it.
+ */
+const test = nvdaTest.extend({
+  // The nvda fixture asks for these options before it starts NVDA.
+  nvdaStartOptions: async ({}, use) => { // eslint-disable-line no-empty-pattern
+    await guidepupNvda.stop().catch(() => {});
+    await use({ capture: true });
+  },
+});
 
 const RAIL = '#toolrail-rail';
 const SETTINGS = '#toolrail-region [role="dialog"][aria-labelledby="toolrail-settings-title"]';
@@ -79,7 +98,8 @@ async function open(page) {
     await page.reload();
   }
   await page.waitForSelector(RAIL, { timeout: 30000 });
-  await page.waitForTimeout(800);
+  // The reload above makes a new canvas document (#155).
+  await h.waitForCanvas(page);
 }
 
 test.describe('EditRail with NVDA', () => {
@@ -302,7 +322,8 @@ test.describe('EditRail with NVDA', () => {
       wp.blocks.createBlock('core/paragraph', { content: 'Third paragraph' }),
       wp.blocks.createBlock('core/image'),
     ]));
-    await page.waitForTimeout(800);
+    // The overview measures the blocks on the canvas (#155).
+    await h.waitForCanvas(page);
     await page.locator(`${RAIL} [data-tool="overview"]`).focus();
     await h.delay(300);
     log.openAttempt = await activateFocused(page, nvda, `${OVERVIEW} .toolrail-ov-box`, 1500); log.openPhrase = log.openAttempt.phrase;
@@ -354,7 +375,7 @@ test.describe('EditRail with NVDA', () => {
     await page.evaluate(() => wp.data.dispatch('core/block-editor').resetBlocks(
       ['P-A', 'P-B', 'P-C', 'P-D'].map((content) => wp.blocks.createBlock('core/paragraph', { content }))
     ));
-    await page.waitForTimeout(800);
+    await h.waitForCanvas(page);
     await page.locator(`${RAIL} [data-tool="overview"]`).click();
     await page.waitForSelector(`${OVERVIEW} .toolrail-ov-box`, { timeout: 8000 });
     const focusTitles = await h.focusBrowser(page, nvda);
@@ -447,7 +468,7 @@ test.describe('EditRail with NVDA', () => {
     expect(h.spoke(spoken, /menu/i)).toBe(true);
   });
 
-  test('saved sets menu (#93): ArrowRight opens it, radio items announce their state, Enter loads a set', async ({ page, nvda }) => {
+  test('saved sets menu (#93, #94): ArrowRight opens it, sets and "Use for" items announce their state, Enter loads a set', async ({ page, nvda }) => {
     await open(page);
     // Two sets, built with Playwright before NVDA listens: "basic" (the
     // four default pins) and "with quote" (the toolbar now, so checked).
@@ -461,10 +482,16 @@ test.describe('EditRail with NVDA', () => {
       await page.keyboard.press('Escape');
       await page.waitForSelector(SETTINGS, { state: 'detached', timeout: 5000 });
     }
-    const focusTitles = await h.focusBrowser(page, nvda);
-    const log = {};
     const MENU = '#toolrail-region [role="menu"][aria-label="Saved sets"]';
     const button = page.locator(`${RAIL} [data-tool="saved-sets"]`);
+    // Posts use "with quote" (#94), so one "Use for" item is checked and
+    // the other is not. That changes no pins now: a mapped set loads only
+    // when the author opens a new item.
+    await button.click();
+    await page.locator(`${MENU} [role="menuitemcheckbox"]`, { hasText: 'Use for Posts' }).nth(1).click();
+    await page.waitForSelector(MENU, { state: 'detached', timeout: 5000 });
+    const focusTitles = await h.focusBrowser(page, nvda);
+    const log = {};
     await button.focus();
     await h.delay(300);
     log.focusButton = await reportFocus(nvda);
@@ -477,9 +504,14 @@ test.describe('EditRail with NVDA', () => {
     }
     log.menuOpen = await page.locator(MENU).count();
     log.focusInMenu = await h.describeFocus(page);
-    // basic -> with quote -> Save the current tools… -> wraps to basic.
+    // From "basic": its "Use for Posts", "with quote", its "Use for
+    // Posts", "Save the current tools…", and back to "basic".
     log.items = [];
-    for (let i = 0; i < 3; i++) { log.items.push(await press(nvda, 'ArrowDown', 700)); }
+    log.itemRoles = [];
+    for (let i = 0; i < 5; i++) {
+      log.items.push(await press(nvda, 'ArrowDown', 700));
+      log.itemRoles.push((await h.describeFocus(page)).role);
+    }
     log.focusBeforeEnter = await h.describeFocus(page);
     log.enter = await press(nvda, 'Enter', 1500);
     log.railAfterLoad = await page.evaluate(() => Array.from(document.querySelectorAll('#toolrail-rail [data-tool^="pin:"]')).map((b) => b.dataset.tool));
@@ -488,7 +520,14 @@ test.describe('EditRail with NVDA', () => {
     const spoken = await h.saveSpeechLog(nvda, 'saved-sets-menu', { focusTitles, ...log });
 
     expect(log.menuOpen).toBe(1);
-    expect(log.focusBeforeEnter && log.focusBeforeEnter.text, 'three ArrowDowns wrap back to the first set').toMatch(/basic/);
+    expect(log.itemRoles, 'the menu order: a "Use for" item follows each set').toEqual([
+      'menuitemcheckbox', 'menuitemradio', 'menuitemcheckbox', 'menuitem', 'menuitemradio',
+    ]);
+    // Each step's own speech, so a silent step cannot pass on the one
+    // before it.
+    expect(log.items[0], 'the "Use for" item of "basic" is heard, not checked').toMatch(/Use for Posts\W+basic\b.*\bnot checked/i);
+    expect(log.items[2], 'the "Use for" item of "with quote" is heard, checked').toMatch(/Use for Posts\W+with quote\b.*(?<!not )\bchecked/i);
+    expect(log.focusBeforeEnter && log.focusBeforeEnter.text, 'five ArrowDowns wrap back to the first set').toBe('basic');
     expect(log.railAfterLoad, 'Enter on "basic" loads it').not.toContain('pin:core/quote');
     expect(log.focusAfterLoad && log.focusAfterLoad.tool, 'focus returns to the rebuilt button').toBe('saved-sets');
     expect(h.spoke(spoken, /radio menu item, checked/i), 'a radio item announces its checked state').toBe(true);
@@ -510,6 +549,7 @@ test.describe('EditRail with NVDA', () => {
       wp.data.dispatch('core/block-editor').resetBlocks([wp.blocks.createBlock('core/paragraph', { content: 'Pin me' })]);
     });
     await page.waitForSelector('#toolrail-region-t1', { timeout: 10000 });
+    await h.waitForCanvas(page);
     await page.frameLocator('iframe[name="editor-canvas"]').locator('[data-type="core/paragraph"]').first().click();
     await page.keyboard.press('Escape');
     await page.locator('.block-editor-block-toolbar button[aria-label="Options"]').click();

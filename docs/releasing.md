@@ -87,7 +87,7 @@ The default site is a loopback address, so the login cannot send a password to a
 
 ## Run the screen-reader journeys locally
 
-`npm run test:sr` runs the NVDA journeys in `tests/e2e-sr/`. They are not part of CI. They run on Windows only, in a headed Firefox with a portable NVDA attached, and they take the keyboard while they run.
+`npm run test:sr` runs the NVDA journeys in `tests/e2e-sr/`. They are not part of CI. They run on Windows only, in a headed Firefox with a portable NVDA attached, and they take the keyboard while they run. Keep the screen unlocked, and turn on Do not disturb first: Windows does not let the browser pass a notification that has the focus, and the journey then stops.
 
 Install the screen-reader tooling once on the machine:
 
@@ -107,7 +107,7 @@ This suite reads its variables from a `.env` file at the repository root. `playw
 
 Copy `.env.example` to `.env` and fill it in. `.env` holds a password: it is in `.gitignore` and in `.distignore`, so it stays out of git and out of the zip. A `WP_BASE_URL` that is not a local host must use HTTPS, because the login posts the password; `WP_ALLOW_HTTP=1` allows a trusted intranet host. The e2e suite and `scripts/screenshots.js` apply the same rule (`scripts/lib/safe-base-url.js`).
 
-The journeys write to the account they log in with, the same as the e2e suite. Each one starts from the four default pins and creates a post, then deletes the post again. Your own rail settings are saved when the run logs in and restored when it ends. If the cleanup fails, the run prints a warning and adds a `cleanup` annotation to that test.
+The journeys write to the account they log in with, the same as the e2e suite. Each one starts from the four default pins and creates a post, then deletes the post again. Your own rail settings are saved when the run logs in and restored when it ends. The run also turns off the editor's welcome guide for that account, and it does not turn the guide on again. If the cleanup fails, the run prints a warning and adds a `cleanup` annotation to that test.
 
 ## The Playground blueprint
 
