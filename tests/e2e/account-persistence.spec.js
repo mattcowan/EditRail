@@ -31,7 +31,10 @@ test.describe('regressions', () => {
     // The account store's own persistence layer writes its localStorage
     // cache SYNCHRONOUSLY inside disp.set() (quota hit, private mode) —
     // that throw must not be swallowed as if the write had landed.
+    // From WordPress 7.2 core catches that throw and still sends the save
+    // to the account; there, this test covers the page without its copy.
     await page.evaluate(() => {
+      window.realSetItem = window.Storage.prototype.setItem;
       window.Storage.prototype.setItem = function () {
         throw new Error('QuotaExceededError');
       };
@@ -45,6 +48,18 @@ test.describe('regressions', () => {
     // A key that never failed to write must keep reading from the store
     // as normal — one broken key must not orphan every other key.
     await expect(page.locator('#toolrail-rail [data-tool="pin:core/image"]')).toHaveCount(1);
+
+    // Storage works again: the pin comes back. On WordPress 7.2 and later
+    // this also brings the page's local copy up to date. The save above
+    // moved the account on while that copy stood still, and the
+    // end-of-test check (`test` in helpers.js) waits until the two agree.
+    // They never did: the check used its full 20 s on each run, then this
+    // test passed or failed by chance (#162).
+    await page.evaluate(() => {
+      window.Storage.prototype.setItem = window.realSetItem;
+      window.toolrail.pinBlock('core/heading');
+    });
+    await expect(page.locator('#toolrail-rail [data-tool="pin:core/heading"]')).toHaveCount(1);
   });
 
   test('boot migration self-heals if the account attach lands late and wipes it', async ({ page }) => {
